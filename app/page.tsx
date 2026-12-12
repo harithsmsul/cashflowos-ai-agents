@@ -2,6 +2,8 @@ import { getRecords, getFunnel, rm } from '@/lib/records'
 import { supabase, supabaseConfigured } from '@/lib/supabase'
 import FunnelBar from '@/app/_components/FunnelBar'
 import Stat from '@/app/_components/Stat'
+import SeaScene from '@/app/_components/SeaScene'
+import Tilt3D from '@/app/_components/Tilt3D'
 
 export const dynamic = 'force-dynamic'
 
@@ -35,21 +37,20 @@ export default async function Dashboard() {
 
   return (
     <>
-      <h1 className="ph">Dashboard</h1>
-      <p className="cap">The river, the money, and what needs your YES.</p>
+      <SeaScene title="Dashboard" caption="The river, the money, and what needs your YES." />
 
       {/* Row 1 — the funnel (whole-business river) */}
-      <FunnelBar funnel={funnel} />
+      <div className="float-3d"><FunnelBar funnel={funnel} /></div>
 
       {/* Row 2 — the money + the 🙋 count */}
       <p className="rowlabel">The Money</p>
-      <div className="grid">
+      <Tilt3D className="grid grid-3d">
         <Stat label="Cash In" value={rm(cashIn)} />
         <Stat label="Cash Out" value={rm(cashOut)} />
         <Stat label="Net" value={rm(net)} />
         <Stat label="Who Owes Me" value={rm(owed)} />
         <Stat label="🙋 Needs your YES" value={waiting} yes={waiting > 0} href="/approvals" />
-      </div>
+      </Tilt3D>
     </>
   )
 }
