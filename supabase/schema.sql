@@ -191,3 +191,23 @@ select 'expense', 'seed-demo-proposal-001',
        '{"kind":"receipt","merchant":"Office Depot","amount":269,"date":"2026-07-22","category":"Supplies","note":"RM269 > RM200 threshold — needs your YES"}'::jsonb,
        'proposed', now() + interval '24 hours'
 where not exists (select 1 from agent_actions where idempotency_key = 'seed-demo-proposal-001');
+
+-- ------------------------------------------------------------
+-- 7) app_users — personal logins for the web app (Admin tab).
+--    One 'admin' (the owner) + any number of read-only 'staff'.
+--    Passwords are scrypt hashes (never stored in plain text).
+--    session_version bumps on password reset/removal → old cookies die.
+--    The FIRST admin is created in-app: log in with APP_PASSCODE once.
+-- ------------------------------------------------------------
+create table if not exists app_users (
+  id               bigint generated always as identity primary key,
+  email            text        not null unique,
+  name             text        not null default '',
+  role             text        not null default 'staff' check (role in ('admin','staff')),
+  password_hash    text        not null,
+  must_change      boolean     not null default true,
+  session_version  integer     not null default 1,
+  created_at       timestamptz not null default now(),
+  last_login_at    timestamptz
+);
+alter table app_users enable row level security;

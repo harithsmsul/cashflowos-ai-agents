@@ -13,6 +13,14 @@ import { revalidatePath } from 'next/cache'
 import { claim, executeClaimed, summarizeResult } from '@/lib/actions'
 import { editMessageReplyMarkup, sendMessage } from '@/lib/telegram'
 import { logRun } from '@/lib/runs'
+import { getCurrentUser } from '@/lib/auth'
+
+// Only the admin may decide. Staff are read-only (the buttons are hidden for them,
+// and this check stops a hand-crafted request too).
+async function adminOnly(): Promise<{ ok: false; message: string } | null> {
+  const me = await getCurrentUser().catch(() => null)
+  return me?.role === 'admin' ? null : { ok: false, message: 'Only the admin can approve or reject.' }
+}
 
 // In-app decisions are made by the owner. Stamp their chat id if we know it.
 const approverId = () => (process.env.OWNER_CHAT_ID ? Number(process.env.OWNER_CHAT_ID) : null)
@@ -20,6 +28,8 @@ const approverId = () => (process.env.OWNER_CHAT_ID ? Number(process.env.OWNER_C
 const plain = (s: string) => s.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&')
 
 export async function approveAction(id: number): Promise<{ ok: boolean; message: string }> {
+  const denied = await adminOnly()
+  if (denied) return denied
   const claimed = await claim(id, approverId(), 'executing')
   if (!claimed) {
     revalidatePath('/approvals')
@@ -45,6 +55,8 @@ export async function approveAction(id: number): Promise<{ ok: boolean; message:
 }
 
 export async function rejectAction(id: number): Promise<{ ok: boolean; message: string }> {
+  const denied = await adminOnly()
+  if (denied) return denied
   const claimed = await claim(id, approverId(), 'rejected')
   if (!claimed) {
     revalidatePath('/approvals')
