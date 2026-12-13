@@ -68,17 +68,20 @@ export async function sendMessage(chatId: string | number, text: string) {
   const url = api('sendMessage')
   if (!url) {
     console.warn('[CFO] TELEGRAM_BOT_TOKEN not set yet — skipping sendMessage.')
-    return
+    return false
   }
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML' }),
+    signal: AbortSignal.timeout(15000),
   })
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
     console.error('[CFO] Telegram sendMessage failed:', body.description || res.status)
+    return false
   }
+  return true
 }
 
 // Send a message with Approve/Reject (or any) inline buttons. RETURNS the sent
