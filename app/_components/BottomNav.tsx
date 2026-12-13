@@ -22,6 +22,7 @@ const MORE: MoreTab[] = [
   { href: '/tasks', label: 'Tasks', ico: '✅' },
   { href: '/employees', label: 'AI Employees', ico: '🤖' },
   { href: '/vault', label: 'Vault', ico: '🗄️' },
+  { href: '/engineering', label: 'Engineering', ico: '📐' },
 ]
 
 export default function BottomNav({ isAdmin, loggedIn }: { isAdmin?: boolean; loggedIn?: boolean }) {

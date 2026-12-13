@@ -12,6 +12,7 @@ const SUGGEST = [
   'What is overdue right now?',
   'Which leads should I follow up?',
   'Summarise my business in 3 lines',
+  'Teach me: what is a pipe class?',
 ]
 
 export function BotFace({ size = 56 }: { size?: number }) {

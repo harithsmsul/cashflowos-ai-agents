@@ -6,6 +6,7 @@ import ConnStatus from './_components/ConnStatus'
 import { getPendingCount } from '@/lib/records'
 import { getCurrentUser } from '@/lib/auth'
 import AskBot from './_components/AskBot'
+import PirateClicks from './_components/PirateClicks'
 
 export const metadata: Metadata = {
   title: 'One Piece Smart Money',
@@ -42,6 +43,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <BottomNav isAdmin={isAdmin} loggedIn={Boolean(me)} />
         {/* Pirate robot helper: ask anything about the dashboard. */}
         <AskBot />
+        {/* Cannon, coin and splash effects on every click. */}
+        <PirateClicks />
       </body>
     </html>
   )

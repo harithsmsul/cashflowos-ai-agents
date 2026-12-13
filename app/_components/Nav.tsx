@@ -28,6 +28,9 @@ export const NAV_GROUPS: { label: string; tabs: { href: string; label: string }[
     { href: '/employees', label: 'AI Employees' },
     { href: '/vault', label: 'Vault' },
   ] },
+  { label: 'Learn', tabs: [
+    { href: '/engineering', label: 'Engineering' },
+  ] },
 ]
 
 // Flat list kept for anything that wants every tab in one array.
