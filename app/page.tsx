@@ -1,6 +1,5 @@
 import { getRecords, getFunnel, rm, todayISO } from '@/lib/records'
 import { supabase, supabaseConfigured } from '@/lib/supabase'
-import { getCurrentUser, countUsers } from '@/lib/auth'
 import { AGENTS } from '@/agents/registry'
 import FunnelBar from '@/app/_components/FunnelBar'
 import Stat from '@/app/_components/Stat'
@@ -29,11 +28,10 @@ async function vaultCount(): Promise<number> {
 }
 
 export default async function Dashboard() {
-  const [rows, waiting, files, me] = await Promise.all([
+  const [rows, waiting, files] = await Promise.all([
     getRecords(),
     proposedCount(),
     vaultCount(),
-    getCurrentUser().catch(() => null),
   ])
   const funnel = getFunnel(rows)
   const today = todayISO()
@@ -57,8 +55,6 @@ export default async function Dashboard() {
   const inWorks = of('content').filter(r => st(r.status) !== 'posted').length
   const openTasks = of('task').filter(r => !['done', 'closed'].includes(st(r.status)))
   const lateTasks = openTasks.filter(r => r.due_date && r.due_date < today).length
-  const isAdmin = me?.role === 'admin'
-  const users = isAdmin ? await countUsers().catch(() => 0) : 0
 
   const depts: Dept[] = [
     { key: 'cash_in', name: 'Cash In', emoji: '💰', stat: rm(cashIn), href: '/cash-in', color: '#38BDF8' },
@@ -70,7 +66,6 @@ export default async function Dashboard() {
     { key: 'approvals', name: 'Approvals', emoji: '🙋', stat: `${waiting} waiting`, href: '/approvals', color: '#F0855F', alert: waiting > 0 },
     { key: 'employees', name: 'AI Employees', emoji: '🤖', stat: `${AGENTS.length} robots`, href: '/employees', color: '#2DD4BF' },
     { key: 'vault', name: 'Vault', emoji: '🗄️', stat: `${files} file${files === 1 ? "" : "s"}`, href: '/vault', color: '#94A3B8' },
-    ...(isAdmin ? [{ key: 'admin', name: 'Admin', emoji: '🛡️', stat: `${users} people`, href: '/admin', color: '#FACC15' }] : []),
   ]
 
   return (

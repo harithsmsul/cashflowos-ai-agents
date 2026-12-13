@@ -2,7 +2,6 @@ import { supabase, supabaseConfigured } from '@/lib/supabase'
 import { rm } from '@/lib/records'
 import Empty from '@/app/_components/Empty'
 import ApproveButtons from '@/app/_components/ApproveButtons'
-import { getCurrentUser } from '@/lib/auth'
 
 export const dynamic = 'force-dynamic'
 
@@ -100,14 +99,14 @@ async function getHistory(): Promise<HistItem[]> {
 }
 
 export default async function Approvals() {
-  const [pending, history, me] = await Promise.all([getPending(), getHistory(), getCurrentUser().catch(() => null)])
-  const isAdmin = me?.role === 'admin'
+  const [pending, history] = await Promise.all([getPending(), getHistory()])
+  const isAdmin = false // the website is open and view-only: decide in Telegram
   const live = pending.filter(p => !p.expired)
 
   return (
     <>
       <h1 className="ph">Approvals 🙋</h1>
-      <p className="cap">What your robots want to do — approve or reject here, or from Telegram. Same decision either way.</p>
+      <p className="cap">What your robots want to do. Approve or reject from your Telegram bot; this page shows what is waiting.</p>
 
       {/* ---- Pending: the "needs your YES" list ---- */}
       <p className="rowlabel">Pending{live.length ? ` (${live.length})` : ''}</p>
@@ -136,7 +135,7 @@ export default async function Approvals() {
                 {isAdmin ? (
                   <ApproveButtons id={p.id} />
                 ) : (
-                  <p className="ac-lastrun">👀 View only — the admin approves or rejects this.</p>
+                  <p className="ac-lastrun">👀 View only — approve or reject this from Telegram.</p>
                 )}
               </div>
             )}
