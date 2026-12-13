@@ -38,6 +38,7 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       const { OrbitControls } = await import('three/examples/jsm/controls/OrbitControls.js')
       const { makeCrew, animateCrew } = await import('./crew')
       const { buildGrand } = await import('./landmarks')
+      const { makeTextures, floatBase, lushTree } = await import('./floating')
       if (disposed) return
 
       const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -61,9 +62,9 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       mount.appendChild(renderer.domElement)
 
       const scene = new THREE.Scene()
-      scene.fog = new THREE.Fog('#CFE4F7', 110, 300)
+      scene.fog = new THREE.Fog('#DCEEFF', 160, 420)
       const camera = new THREE.PerspectiveCamera(small ? 55 : 42, 1, 0.5, 900)
-      camera.position.set(0, small ? 40 : 32, small ? 92 : 78)
+      camera.position.set(0, small ? 30 : 20, small ? 92 : 80)
 
       // ── Sky dome (gradient) ─────────────────────────────────────
       const sky = new THREE.Mesh(
@@ -73,13 +74,13 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           depthWrite: false,
           fog: false,
           uniforms: {
-            top: { value: new THREE.Color('#1F5FB8') },
-            mid: { value: new THREE.Color('#6FA8E6') },
-            low: { value: new THREE.Color('#E3F0FF') },
+            top: { value: new THREE.Color('#2F78D0') },
+            mid: { value: new THREE.Color('#84C0F2') },
+            low: { value: new THREE.Color('#EEF7FF') },
           },
           vertexShader: `varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
           fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 low; varying vec3 vP;
-            void main(){ float h = clamp(vP.y,0.0,1.0);
+            void main(){ float h = clamp(vP.y*0.8+0.2,0.0,1.0);
               vec3 c = mix(low, mid, smoothstep(0.0,0.18,h)); c = mix(c, top, smoothstep(0.18,0.75,h));
               gl_FragColor = vec4(c,1.0); }`,
         }),
@@ -93,8 +94,8 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       envScene.add(sky.clone())
       const envTex = pmrem.fromScene(envScene, 0.04).texture
       scene.environment = envTex
-      scene.add(new THREE.HemisphereLight('#CFE6FF', '#2B5E7E', 0.75))
-      const sun = new THREE.DirectionalLight('#FFF1D2', 2.4)
+      scene.add(new THREE.HemisphereLight('#D6ECFF', '#7FA77A', 0.85))
+      const sun = new THREE.DirectionalLight('#FFE7BF', 2.7)
       sun.position.set(70, 95, 45)
       sun.castShadow = !small
       sun.shadow.mapSize.set(2048, 2048)
@@ -112,19 +113,9 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         return o
       }
 
-      // ── Ocean (animated low-poly waves) ─────────────────────────
-      const seg = small ? 72 : 130
-      const oceanGeo = new THREE.PlaneGeometry(520, 520, seg, seg)
-      oceanGeo.rotateX(-Math.PI / 2)
-      const oceanPos = oceanGeo.attributes.position as T.BufferAttribute
-      const ocean = new THREE.Mesh(
-        oceanGeo,
-        new THREE.MeshPhysicalMaterial({ color: '#1677B5', roughness: 0.14, metalness: 0.0, clearcoat: 0.9, clearcoatRoughness: 0.18, envMapIntensity: 1.2 }),
-      )
-      ocean.receiveShadow = !small
-      scene.add(ocean)
-      const wave = (x: number, z: number, t: number) =>
-        Math.sin(x * 0.07 + t * 1.05) * 0.55 + Math.cos(z * 0.06 + t * 0.85) * 0.5 + Math.sin((x + z) * 0.16 + t * 1.8) * 0.16
+      // ── Textures for the floating islands ──────────────────────
+      const tex = makeTextures(THREE)
+      const wave = (_x: number, _z: number, _t: number) => 0
 
       // Sun glow in the sky
       const glowTex = (() => {
@@ -142,59 +133,57 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       sunGlow.scale.setScalar(150)
       scene.add(sunGlow)
 
-      // Sun sparkle on the water
+      // Floating light motes drifting between the islands
       const SPK = small ? 120 : 260
       const spkPos = new Float32Array(SPK * 3)
       const spkGeo = new THREE.BufferGeometry()
       spkGeo.setAttribute('position', new THREE.BufferAttribute(spkPos, 3))
-      const spkMat = new THREE.PointsMaterial({ color: '#FFFFFF', size: 0.55, transparent: true, opacity: 0.9, depthWrite: false })
+      const spkMat = new THREE.PointsMaterial({ color: '#FFF6D6', size: 0.35, transparent: true, opacity: 0.9, depthWrite: false })
       const sparkle = new THREE.Points(spkGeo, spkMat)
       const respawn = (k: number) => {
-        const a = Math.random() * Math.PI * 2, r = 8 + Math.random() * 120
+        const a = Math.random() * Math.PI * 2, r = 5 + Math.random() * 70
         spkPos[k * 3] = Math.cos(a) * r; spkPos[k * 3 + 2] = Math.sin(a) * r
+        spkPos[k * 3 + 1] = -6 + Math.random() * 22
       }
       for (let k = 0; k < SPK; k++) respawn(k)
       scene.add(sparkle)
 
-      // ── Far mountains + sea stack ───────────────────────────────
-      const rockMat = std('#5E7A72')
-      const rockMat2 = std('#7C8F86')
-      for (let i = 0; i < 14; i++) {
-        const a = (i / 14) * Math.PI * 2 + 0.3
-        const r = 175 + (i % 3) * 25
-        const h = 14 + ((i * 37) % 22)
-        const m = mesh(new THREE.ConeGeometry(18 + (i % 4) * 6, h, 6), i % 2 ? rockMat : rockMat2, Math.cos(a) * r, h / 2 - 1, Math.sin(a) * r)
-        m.rotation.y = i
-        scene.add(m)
-      }
-      const stack = mesh(new THREE.CylinderGeometry(4, 7, 26, 7), std('#6E7F6A'), 95, 12, -70)
-      scene.add(stack)
-      scene.add(mesh(new THREE.SphereGeometry(5.2, 7, 5), std('#4E8A4E'), 95, 25, -70))
-
-      // ── Clouds ──────────────────────────────────────────────────
-      const cloudMat = new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 1, emissive: '#DDE8F5', emissiveIntensity: 0.35, flatShading: true })
+      // ── Sea of clouds below + drifting clouds ───────────────────
       const clouds = new THREE.Group()
-      for (let i = 0; i < 12; i++) {
-        const c = new THREE.Group()
-        const n = 4 + (i % 3)
-        for (let k = 0; k < n; k++) {
-          const s = 3.5 + ((k * 7 + i) % 4)
-          const p = new THREE.Mesh(new THREE.IcosahedronGeometry(s, 1), cloudMat)
-          p.position.set(k * 4.2 - n * 2, Math.sin(k * 1.7) * 1.5, Math.cos(k * 2.3) * 2.5)
-          c.add(p)
-        }
-        const a = (i / 12) * Math.PI * 2
-        const r = 70 + (i % 4) * 30
-        c.position.set(Math.cos(a) * r, 42 + (i % 3) * 9, Math.sin(a) * r)
-        c.scale.setScalar(0.8 + (i % 3) * 0.25)
-        clouds.add(c)
+      const cloudMat = (o: number) => new THREE.SpriteMaterial({ map: tex.cloud, transparent: true, depthWrite: false, opacity: o, fog: true })
+      const CS = small ? 50 : 110
+      for (let k = 0; k < CS; k++) {
+        const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 230
+        const sp = new THREE.Sprite(cloudMat(0.95))
+        sp.position.set(Math.cos(a) * r, -36 + Math.random() * 6, Math.sin(a) * r)
+        sp.scale.setScalar(30 + Math.random() * 28)
+        scene.add(sp)
+      }
+      for (let k = 0; k < (small ? 10 : 22); k++) {
+        // keep drifting clouds out beyond the ring so they never hide an island
+        const a = Math.random() * Math.PI * 2, r = 95 + Math.random() * 110
+        const sp = new THREE.Sprite(cloudMat(0.8))
+        sp.position.set(Math.cos(a) * r, -4 + Math.random() * 34, Math.sin(a) * r)
+        sp.scale.setScalar(18 + Math.random() * 26)
+        clouds.add(sp)
       }
       scene.add(clouds)
+      // distant floating islands on the horizon
+      for (let k = 0; k < 9; k++) {
+        const a = (k / 9) * Math.PI * 2 + 0.4
+        const r = 150 + (k % 3) * 35
+        const far = floatBase(THREE, tex, 6 + (k % 4) * 3, 200 + k, { shadows: false, tufts: 0, trees: 2 + (k % 2), waterfall: k % 3 === 0 })
+        far.g.position.set(Math.cos(a) * r, 4 + ((k * 13) % 26), Math.sin(a) * r)
+        scene.add(far.g)
+      }
 
       // ── Islands, one per department ─────────────────────────────
       const n = depts.length
       const updates: ((t: number, dt: number) => void)[] = []
-      const foams: { m: T.Mesh; r: number }[] = []
+      const H = [0, 3.5, -1.5, 4.5, 1, -2.5, 3, -1, 5, 1.5]
+      const falls: T.Mesh[] = []
+      const islandsGroup = new THREE.Group()
+      scene.add(islandsGroup)
       const islands: { crew?: import('./crew').CrewMember; crewBase?: T.Vector3; group: T.Group; anchor: T.Vector3; spin?: T.Object3D; flag: T.Mesh; pulse?: T.Mesh; beam?: T.Object3D; bob?: T.Object3D; swing?: T.Object3D }[] = []
       const sand = std('#E8D39C')
       const grass = std('#4DAA5A')
@@ -350,21 +339,22 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         const a = (i / n) * Math.PI * 2 - Math.PI / 2
         const r = 36 + (i % 2 ? 6 : 0)
         const group = new THREE.Group()
-        group.position.set(Math.cos(a) * r, 0, Math.sin(a) * r)
+        group.position.set(Math.cos(a) * r, H[i % H.length], Math.sin(a) * r)
         group.rotation.y = -a + Math.PI / 2 // landmark faces the middle of the sea
         group.userData.href = d.href
 
         const grand = buildGrand({ THREE, std, mesh, gold, small }, d.key)
         if (!grand?.replaceBase) {
           const big = grand ? 1.35 : 1
-          const base = mesh(new THREE.CylinderGeometry(6.2 * big, 7.2 * big, 1.4, 14), sand, 0, 0, 0)
-          group.add(base)
-          const hill = mesh(new THREE.SphereGeometry(4.8 * big, 12, 7), i % 2 ? grass : grass2, 0, 0.6, -0.6)
-          hill.scale.y = 0.38
-          group.add(hill)
-          group.add(mesh(new THREE.DodecahedronGeometry(1.4, 0), rockMat2, -4.2 * big, 0.9, -2.4 * big))
-          group.add(palm(4.1 * big, -2.2 * big, 4.4))
-          if (i % 3 === 0) group.add(palm(-3.3 * big, 2.6 * big, 3.6))
+          const R = 7.2 * big
+          const fb = floatBase(THREE, tex, R, i + 1, { shadows: !small, tufts: small ? 60 : 180, trees: grand ? 3 : 2, waterfall: i % 2 === 0 })
+          group.add(fb.g)
+          if (fb.fall) falls.push(fb.fall)
+          if (!grand) {
+            const hill = mesh(new THREE.SphereGeometry(4.2, 14, 8), i % 2 ? grass : grass2, 0, 0.6, -0.6)
+            hill.scale.y = 0.3
+            group.add(hill)
+          }
         }
         if (grand) updates.push((t, dt) => grand.update?.(t, dt, !!d.alert))
 
@@ -378,18 +368,7 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         const flag = mesh(new THREE.PlaneGeometry(1.8, 1.1, 6, 1), new THREE.MeshStandardMaterial({ color: d.color, side: THREE.DoubleSide, roughness: 0.8 }), grand ? 7.3 : 4.1, 6.3, grand ? 4.2 : 2.4)
         group.add(flag)
 
-        scene.add(group)
-        const foam = new THREE.Mesh(
-          new THREE.RingGeometry(1, 1.18, 40),
-          new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.45, depthWrite: false }),
-        )
-        foam.rotation.x = -Math.PI / 2
-        const fr = d.key === 'employees' ? 3.4 : grand ? (d.key === 'customer' ? 7.0 : 9.2) : 7.2
-        foam.scale.setScalar(fr)
-        foam.position.set(group.position.x, 0.75, group.position.z)
-        scene.add(foam)
-        foams.push({ m: foam, r: fr })
-
+        islandsGroup.add(group)
         // One crew member per island, standing on the beach facing the open sea.
         const crew = makeCrew(THREE, d.key, !small)
         let crewBase: T.Vector3 | undefined
@@ -400,7 +379,7 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           crewBase.y = grand?.replaceBase ? (d.key === 'customer' ? 2.2 : 0.4) : 0.62
           crew.root.position.copy(crewBase)
           crew.root.scale.setScalar(small ? 1.9 : 1.6)
-          scene.add(crew.root)
+          islandsGroup.add(crew.root)
         }
         islands.push({ group, anchor: new THREE.Vector3(group.position.x, labelY, group.position.z), flag, ...lm, crew: crew ?? undefined, crewBase })
       })
@@ -425,7 +404,7 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         for (let j = 0; j <= planks; j++) {
           const u = j / planks
           const pt = p0.clone().lerp(p1, u)
-          pt.y = 1.15 - Math.sin(u * Math.PI) * 0.7
+          pt.y = A.y + (B.y - A.y) * u + 0.75 - Math.sin(u * Math.PI) * 0.6
           const pl = mesh(new THREE.BoxGeometry(2.2, 0.12, 0.5), plankMat, pt.x, pt.y, pt.z)
           pl.rotation.y = yaw + Math.PI / 2
           pl.rotation.z = Math.cos(u * Math.PI) * 0.12 * (dir.x >= 0 ? 1 : -1) * 0
@@ -441,7 +420,7 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         }
         bridge.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(left), ropeMat))
         bridge.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(right), ropeMat))
-        scene.add(bridge)
+        islandsGroup.add(bridge)
       }
 
       // ── The ship (original design) ──────────────────────────────
@@ -582,7 +561,7 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         const dir = camera.position.clone().sub(controls.target).normalize()
         if (tall) {
           const az = Math.atan2(dir.x, dir.z)
-          const polar = 0.62
+          const polar = 0.9
           dir.set(Math.sin(polar) * Math.sin(az), Math.cos(polar), Math.sin(polar) * Math.cos(az))
         }
         camera.position.copy(controls.target).addScaledVector(dir, dist)
@@ -609,16 +588,17 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         const dt = Math.min(clock.getDelta(), 0.05)
         if (!still) t += dt
 
-        // waves
-        for (let k = 0; k < oceanPos.count; k++) oceanPos.setY(k, wave(oceanPos.getX(k), oceanPos.getZ(k), t))
-        oceanPos.needsUpdate = true
-        oceanGeo.computeVertexNormals()
+        // the whole archipelago floats gently
+        islandsGroup.position.y = Math.sin(t * 0.6) * 0.45
+        islandsGroup.rotation.z = Math.sin(t * 0.25) * 0.008
+        tex.water.offset.y = -t * 0.9
+        clouds.children.forEach((c, k) => { c.position.x += Math.sin(k) * dt * 0.6 })
 
         // ship sails a loop between the islands
         const sa = t * 0.07
         const sr = 19
         const sx = Math.cos(sa) * sr, sz = Math.sin(sa) * sr
-        ship.position.set(sx, wave(sx, sz, t) + 0.15, sz)
+        ship.position.set(sx, 7 + Math.sin(t * 0.8) * 0.6, sz)
         ship.rotation.set(Math.sin(t * 1.3) * 0.05, -sa - Math.PI / 2, Math.sin(t * 0.9) * 0.06)
 
         // bow spray
@@ -661,14 +641,10 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           animateCrew(s.crew, t, i, !!depts[i].alert)
         })
         updates.forEach((u) => u(t, dt))
-        foams.forEach((f, i) => {
-          const k = (Math.sin(t * 1.2 + i) + 1) / 2
-          f.m.scale.setScalar(f.r * (1 + k * 0.06))
-          ;(f.m.material as T.MeshBasicMaterial).opacity = 0.25 + k * 0.3
-        })
         for (let k = 0; k < SPK; k++) {
-          if (Math.random() < 0.04) respawn(k)
-          spkPos[k * 3 + 1] = wave(spkPos[k * 3], spkPos[k * 3 + 2], t) + 0.08
+          spkPos[k * 3 + 1] += dt * 0.6
+          spkPos[k * 3] += Math.sin(t + k) * dt * 0.3
+          if (spkPos[k * 3 + 1] > 18 || Math.random() < 0.002) respawn(k)
         }
         spkGeo.attributes.position.needsUpdate = true
         spkMat.opacity = 0.65 + Math.sin(t * 7) * 0.25
