@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { supabase, supabaseConfigured } from '@/lib/supabase'
 import { sendMessage } from '@/lib/telegram'
-import { getRecords, getFunnel, rm, todayISO, type Rec } from '@/lib/records'
+import { getRecords, getFunnel, rm, todayISO, addDaysISO, type Rec } from '@/lib/records'
 import { propose, proposeAndNotify, runAutopilot } from '@/lib/actions'
 import { SCHEDULED, type ProposalDraft } from '@/agents/registry'
 
@@ -36,7 +36,6 @@ function recipients(): string[] {
 }
 
 const sum = (rows: Rec[]) => rows.reduce((s, r) => s + Number(r.amount || 0), 0)
-const PAID = new Set(['paid', 'done', 'closed', 'reversed'])
 
 export async function GET(req: Request) {
   // ---- FAIL-CLOSED Bearer. Unset secret ⇒ 401 (never open). ----
@@ -44,28 +43,41 @@ export async function GET(req: Request) {
   const authed = !!secret && req.headers.get('authorization') === `Bearer ${secret}`
   if (!authed) return new Response('forbidden', { status: 401 })
 
-  const today = todayISO()
-  const rows = await getRecords()
+  const today = todayISO() // Malaysia date
+  const url = new URL(req.url)
+  const force = url.searchParams.get('force') === '1'
+  const source = (url.searchParams.get('source') || 'vercel').slice(0, 20)
 
-  // ① THE MONEY ROW (mirrors the Dashboard).
-  const cashIn = sum(rows.filter((r) => r.category === 'cash_in'))
-  const cashOut = sum(rows.filter((r) => r.category === 'cash_out'))
-  const owed = sum(rows.filter((r) => r.category === 'cash_in' && !PAID.has((r.status || '').toLowerCase())))
+  // ONCE A DAY: GitHub fires at 9:15, Vercel is the 10 AM backup. Whichever runs
+  // first sends; the other sees today's run and stops. ?force=1 is for manual tests.
+  if (supabaseConfigured && !force) {
+    const { data: done } = await supabase
+      .from('agent_runs')
+      .select('id')
+      .eq('agent_key', 'daily-brief')
+      .eq('outcome', 'sent')
+      .eq('detail->>day', today)
+      .limit(1)
+    if (done?.length) return Response.json({ ok: true, skipped: 'already sent today', day: today })
+  }
+
+  const rows = await getRecords()
 
   // ① THE FUNNEL (the whole-business river) — same aggregator the Dashboard uses.
   const f = getFunnel(rows)
 
-  // ① THE 🙋 COUNT + LIST — proposals still waiting on a human YES.
+  // ① THE 🙋 COUNT + LIST — proposals still waiting on a human YES (unexpired).
   let proposed: { agent_key: string; payload: any }[] = []
   if (supabaseConfigured) {
     const { data } = await supabase
       .from('agent_actions')
       .select('agent_key, payload')
       .eq('status', 'proposed')
+      .gt('expires_at', new Date().toISOString())
     proposed = (data ?? []) as any[]
   }
 
-  const brief = buildBrief(f, { cashIn, cashOut, owed }, proposed)
+  const brief = buildBrief(f, rows, today, proposed)
 
   // ② Optional Jarvis-Oyen narrative — a warm chief-of-staff paragraph. Only when a
   //    key is set; its absence NEVER blocks the mandated brief above.
@@ -78,6 +90,16 @@ export async function GET(req: Request) {
   const to = recipients()
   const sends = await Promise.allSettled(to.map((id) => sendMessage(id, message)))
   const sent = sends.filter((r) => r.status === 'fulfilled').length
+
+  // Remember today's send so the backup trigger doesn't send it again.
+  if (supabaseConfigured && sent > 0) {
+    await supabase.from('agent_runs').insert({
+      agent_key: 'daily-brief',
+      finished_at: new Date().toISOString(),
+      outcome: 'sent',
+      detail: { day: today, source, forced: force, recipients: sent },
+    })
+  }
 
   // ③ SWEEP the scheduled agents — CREATE proposals only (they pass through ASK).
   const owner = process.env.OWNER_CHAT_ID?.trim()
@@ -125,6 +147,8 @@ export async function GET(req: Request) {
 
   return Response.json({
     ok: true,
+    day: today,
+    source,
     sent,
     recipients: to.length,
     needs_yes: proposed.length,
@@ -132,49 +156,90 @@ export async function GET(req: Request) {
   })
 }
 
-// The mandated brief text — the funnel, the money, and what needs a YES. Plain,
-// deterministic, and always available (no API key required).
+// The 9:15 brief — plain, deterministic, always available (no API key required).
+// Sections: today's content, tasks, money this week, the river, what needs a YES.
+const esc = (s: unknown) =>
+  String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const DONE = new Set(['done', 'closed', 'complete', 'completed', 'cancelled'])
+const UNPAID = new Set(['waiting', 'overdue', 'unpaid', 'pending', 'sent', 'open'])
+const st = (r: Rec) => (r.status || '').toLowerCase()
+const dmy = (iso: string) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-MY', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+const list = (items: string[], max = 5) =>
+  items.slice(0, max).join('\n') + (items.length > max ? `\n…and ${items.length - max} more` : '')
+
 function buildBrief(
   f: ReturnType<typeof getFunnel>,
-  money: { cashIn: number; cashOut: number; owed: number },
+  rows: Rec[],
+  today: string,
   proposed: { agent_key: string; payload: any }[],
 ): string {
-  const p = (i: number) => (f.pct[i] != null ? `${f.pct[i]}%` : '—')
+  const weekEnd = addDaysISO(today, 6)
+  const month = today.slice(0, 7)
+  const by = (c: string) => rows.filter((r) => r.category === c)
+
+  // 🎬 Content — what posts today / this week, and drafts waiting.
+  const content = by('content')
+  const live = content.filter((r) => st(r) !== 'posted' && r.due_date && r.due_date <= weekEnd)
+  const postToday = live.filter((r) => r.due_date! <= today)
+  const postWeek = live.filter((r) => r.due_date! > today)
+  const drafts = content.filter((r) => st(r) === 'draft' && !(r.due_date && r.due_date <= weekEnd))
+  const cLine = (r: Rec) => {
+    const plat = r.meta?.platform ? ` · ${esc(r.meta.platform)}` : ''
+    const late = r.due_date! < today ? ' ⚠️ late' : ''
+    return `• ${esc(r.title)}${plat}${late}`
+  }
+  let contentTxt = postToday.length ? `<b>Post today:</b>\n${list(postToday.map(cLine))}` : 'Nothing scheduled to post today.'
+  if (postWeek.length) contentTxt += `\n<b>Later this week:</b>\n${list(postWeek.map((r) => `${cLine(r)} — ${dmy(r.due_date!)}`), 4)}`
+  if (drafts.length) contentTxt += `\n📝 ${drafts.length} draft${drafts.length > 1 ? 's' : ''} waiting`
+
+  // ✅ Tasks — due today + overdue.
+  const open = by('task').filter((r) => !DONE.has(st(r)) && r.due_date)
+  const overdueT = open.filter((r) => r.due_date! < today)
+  const dueT = open.filter((r) => r.due_date === today)
+  const tLine = (r: Rec) => `• ${esc(r.title)}${r.meta?.owner ? ` (${esc(r.meta.owner)})` : ''}`
+  let tasksTxt = ''
+  if (dueT.length) tasksTxt += `<b>Due today:</b>\n${list(dueT.map(tLine))}`
+  if (overdueT.length) tasksTxt += `${tasksTxt ? '\n' : ''}<b>Overdue:</b>\n${list(overdueT.map((r) => `${tLine(r)} — was ${dmy(r.due_date!)}`))}`
+  if (!tasksTxt) tasksTxt = 'Nothing due today. 🎉'
+
+  // 💰 Money this week.
+  const unpaid = by('cash_in').filter((r) => UNPAID.has(st(r)))
+  const expected = unpaid.filter((r) => r.due_date && r.due_date >= today && r.due_date <= weekEnd)
+  const overdueI = unpaid.filter((r) => r.due_date && r.due_date < today)
+  const who = (r: Rec) => esc(r.meta?.customer || r.title)
+  const spent = sum(by('cash_out').filter((r) => (r.due_date || r.created_at || '').slice(0, 7) === month))
+  let moneyTxt = `Coming in this week: <b>${rm(sum(expected))}</b>`
+  if (expected.length) moneyTxt += `\n${list(expected.map((r) => `• ${who(r)} ${rm(Number(r.amount || 0))} — ${dmy(r.due_date!)}`), 4)}`
+  moneyTxt += `\nOverdue: <b>${rm(sum(overdueI))}</b>`
+  if (overdueI.length) {
+    const days = (r: Rec) => Math.round((Date.parse(today) - Date.parse(r.due_date!)) / 86400000)
+    moneyTxt += `\n${list(overdueI.map((r) => `• ${who(r)} ${rm(Number(r.amount || 0))} — ${days(r)}d late`), 4)}`
+  }
+  moneyTxt += `\nSpent this month: <b>${rm(spent)}</b>`
+
+  // 🌊 The river (one line).
   const funnelLine =
-    `👀 ${f.views} Views → ${p(0)} → ` +
-    `🎯 ${f.leads} Leads → ${p(1)} → ` +
-    `📅 ${f.appointments} Appts → ${p(2)} → ` +
-    `✅ ${f.closed} Closed → ${p(3)} → ` +
-    `🔁 ${f.nurture} Nurture`
+    `👀 ${f.views} → 🎯 ${f.leads} → 📅 ${f.appointments} → ✅ ${f.closed} · 🔁 ${f.nurture}`
 
-  const net = money.cashIn - money.cashOut
-  const moneyLine =
-    `In <b>${rm(money.cashIn)}</b> · Out <b>${rm(money.cashOut)}</b> · ` +
-    `Net <b>${rm(net)}</b> · Owed to you <b>${rm(money.owed)}</b>`
-
+  // 🙋 Needs you.
   let ask = `🙋 <b>${proposed.length}</b> waiting on your YES.`
   if (proposed.length) {
-    const list = proposed
-      .slice(0, 5)
-      .map((a) => {
-        const pl = a.payload || {}
-        const bit =
-          typeof pl.amount === 'number'
-            ? `${rm(pl.amount)}${pl.merchant ? ` · ${pl.merchant}` : ''}`
-            : pl.text
-              ? String(pl.text).slice(0, 48)
-              : a.agent_key
-        return `• ${a.agent_key}: ${bit}`
-      })
-      .join('\n')
-    ask += `\n${list}`
-    if (proposed.length > 5) ask += `\n…and ${proposed.length - 5} more`
+    ask += '\n' + list(proposed.map((a) => {
+      const pl = a.payload || {}
+      const bit = typeof pl.amount === 'number'
+        ? `${rm(pl.amount)}${pl.merchant ? ` · ${esc(pl.merchant)}` : ''}`
+        : pl.text ? esc(String(pl.text).slice(0, 48)) : a.agent_key
+      return `• ${esc(a.agent_key)}: ${bit}`
+    }))
   }
 
+  const dateLabel = new Date(today + 'T00:00:00Z').toLocaleDateString('en-MY', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })
   return (
-    `☀️ <b>CashFlowOS — morning brief</b>\n\n` +
-    `<b>The river</b>\n${funnelLine}\n\n` +
-    `<b>The money</b>\n${moneyLine}\n\n` +
+    `☀️ <b>Good morning — ${dateLabel}</b>\n\n` +
+    `🎬 <b>Content</b>\n${contentTxt}\n\n` +
+    `✅ <b>Tasks</b>\n${tasksTxt}\n\n` +
+    `💰 <b>Money this week</b>\n${moneyTxt}\n\n` +
+    `🌊 <b>The river</b>\n${funnelLine}\n\n` +
     `<b>Needs you</b>\n${ask}`
   )
 }

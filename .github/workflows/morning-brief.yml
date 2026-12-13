@@ -1,0 +1,29 @@
+# Sends the CashFlowOS morning brief to Telegram at 9:15 AM Malaysia time (01:15 UTC).
+# Runs on GitHub's servers, so your laptop can be off. Vercel's cron (10-11 AM)
+# is the backup; the app only sends once per day either way.
+name: Morning brief (9:15 AM MYT)
+
+on:
+  schedule:
+    - cron: '15 1 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Send even if today''s brief already went out (for testing)'
+        type: boolean
+        default: true
+
+jobs:
+  brief:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ask the app to send the brief
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force && '1' || '0' }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then echo "::error::Add the CRON_SECRET repository secret first."; exit 1; fi
+          curl -sS --fail-with-body --retry 3 --retry-all-errors --max-time 90 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "https://cashflowos-ai-agents-lake.vercel.app/api/cron-daily?source=github&force=$FORCE"

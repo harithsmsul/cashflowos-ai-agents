@@ -48,8 +48,13 @@ export const m = (r: Rec, k: string) => {
 // Format a number as Malaysian Ringgit for display.
 export const rm = (n: number) => 'RM ' + Number(n || 0).toLocaleString('en-MY')
 
-// Today as YYYY-MM-DD (for due-date comparisons + seeds).
-export const todayISO = () => new Date().toISOString().slice(0, 10)
+// Today as YYYY-MM-DD in Malaysia time (for due-date comparisons + seeds).
+export const todayISO = () =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).format(new Date())
+
+// YYYY-MM-DD `n` days after the given YYYY-MM-DD date.
+export const addDaysISO = (iso: string, n: number) =>
+  new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10)
 
 // How many proposals are waiting for a YES right now (status 'proposed', unexpired).
 // Powers the 🙋 sidebar badge. Returns 0 before Supabase is wired (no hang).
