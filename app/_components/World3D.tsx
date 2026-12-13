@@ -36,6 +36,7 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
     ;(async () => {
       const THREE = await import('three')
       const { OrbitControls } = await import('three/examples/jsm/controls/OrbitControls.js')
+      const { makeCrew, animateCrew } = await import('./crew')
       if (disposed) return
 
       const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -155,7 +156,7 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
 
       // ── Islands, one per department ─────────────────────────────
       const n = depts.length
-      const islands: { group: T.Group; anchor: T.Vector3; spin?: T.Object3D; flag: T.Mesh; pulse?: T.Mesh; beam?: T.Object3D; bob?: T.Object3D; swing?: T.Object3D }[] = []
+      const islands: { crew?: import('./crew').CrewMember; crewBase?: T.Vector3; group: T.Group; anchor: T.Vector3; spin?: T.Object3D; flag: T.Mesh; pulse?: T.Mesh; beam?: T.Object3D; bob?: T.Object3D; swing?: T.Object3D }[] = []
       const sand = std('#E8D39C')
       const grass = std('#4DAA5A')
       const grass2 = std('#3E9150')
@@ -332,7 +333,20 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         group.add(flag)
 
         scene.add(group)
-        islands.push({ group, anchor: new THREE.Vector3(group.position.x, 11.5, group.position.z), flag, ...lm })
+
+        // One crew member per island, standing on the beach facing the open sea.
+        const crew = makeCrew(THREE, d.key, !small)
+        let crewBase: T.Vector3 | undefined
+        if (crew) {
+          const inward = new THREE.Vector3(-Math.cos(a), 0, -Math.sin(a))
+          const side = new THREE.Vector3(-inward.z, 0, inward.x)
+          crewBase = group.position.clone().addScaledVector(inward, 2.2).addScaledVector(side, -3.6)
+          crewBase.y = 0.62
+          crew.root.position.copy(crewBase)
+          crew.root.scale.setScalar(small ? 1.9 : 1.6)
+          scene.add(crew.root)
+        }
+        islands.push({ group, anchor: new THREE.Vector3(group.position.x, 11.5, group.position.z), flag, ...lm, crew: crew ?? undefined, crewBase })
       })
 
       // ── The ship (original design) ──────────────────────────────
@@ -543,6 +557,14 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
             fp.setZ(k, Math.sin(x0 * 3 + t * 6 + i) * 0.18 * (x0 + 0.9))
           }
           fp.needsUpdate = true
+        })
+        // crew: stand on their island, face the camera, do their job
+        islands.forEach((s, i) => {
+          if (!s.crew || !s.crewBase) return
+          const r = s.crew.root
+          r.position.set(s.crewBase.x, s.crewBase.y + s.group.position.y, s.crewBase.z)
+          r.rotation.y = Math.atan2(camera.position.x - r.position.x, camera.position.z - r.position.z)
+          animateCrew(s.crew, t, i, !!depts[i].alert)
         })
         clouds.rotation.y = t * 0.01
 
