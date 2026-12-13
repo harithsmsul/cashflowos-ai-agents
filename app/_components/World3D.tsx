@@ -37,6 +37,7 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       const THREE = await import('three')
       const { OrbitControls } = await import('three/examples/jsm/controls/OrbitControls.js')
       const { makeCrew, animateCrew } = await import('./crew')
+      const { buildGrand } = await import('./landmarks')
       if (disposed) return
 
       const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -86,7 +87,13 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       scene.add(sky)
 
       // ── Lights ──────────────────────────────────────────────────
-      scene.add(new THREE.HemisphereLight('#CFE6FF', '#2B5E7E', 1.1))
+      // Sky reflections on everything (water, gold, stone)
+      const pmrem = new THREE.PMREMGenerator(renderer)
+      const envScene = new THREE.Scene()
+      envScene.add(sky.clone())
+      const envTex = pmrem.fromScene(envScene, 0.04).texture
+      scene.environment = envTex
+      scene.add(new THREE.HemisphereLight('#CFE6FF', '#2B5E7E', 0.75))
       const sun = new THREE.DirectionalLight('#FFF1D2', 2.4)
       sun.position.set(70, 95, 45)
       sun.castShadow = !small
@@ -106,18 +113,48 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       }
 
       // ── Ocean (animated low-poly waves) ─────────────────────────
-      const seg = small ? 64 : 100
+      const seg = small ? 72 : 130
       const oceanGeo = new THREE.PlaneGeometry(520, 520, seg, seg)
       oceanGeo.rotateX(-Math.PI / 2)
       const oceanPos = oceanGeo.attributes.position as T.BufferAttribute
       const ocean = new THREE.Mesh(
         oceanGeo,
-        new THREE.MeshStandardMaterial({ color: '#1C6FA6', roughness: 0.28, metalness: 0.15, flatShading: true }),
+        new THREE.MeshPhysicalMaterial({ color: '#1677B5', roughness: 0.14, metalness: 0.0, clearcoat: 0.9, clearcoatRoughness: 0.18, envMapIntensity: 1.2 }),
       )
       ocean.receiveShadow = !small
       scene.add(ocean)
       const wave = (x: number, z: number, t: number) =>
         Math.sin(x * 0.07 + t * 1.05) * 0.55 + Math.cos(z * 0.06 + t * 0.85) * 0.5 + Math.sin((x + z) * 0.16 + t * 1.8) * 0.16
+
+      // Sun glow in the sky
+      const glowTex = (() => {
+        const c = document.createElement('canvas')
+        c.width = c.height = 128
+        const x = c.getContext('2d')!
+        const gr = x.createRadialGradient(64, 64, 0, 64, 64, 64)
+        gr.addColorStop(0, 'rgba(255,250,230,1)'); gr.addColorStop(0.18, 'rgba(255,240,200,.85)')
+        gr.addColorStop(0.45, 'rgba(255,225,170,.25)'); gr.addColorStop(1, 'rgba(255,220,160,0)')
+        x.fillStyle = gr; x.fillRect(0, 0, 128, 128)
+        return new THREE.CanvasTexture(c)
+      })()
+      const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, fog: false, depthWrite: false, transparent: true }))
+      sunGlow.position.copy(sun.position).normalize().multiplyScalar(420)
+      sunGlow.scale.setScalar(150)
+      scene.add(sunGlow)
+
+      // Sun sparkle on the water
+      const SPK = small ? 120 : 260
+      const spkPos = new Float32Array(SPK * 3)
+      const spkGeo = new THREE.BufferGeometry()
+      spkGeo.setAttribute('position', new THREE.BufferAttribute(spkPos, 3))
+      const spkMat = new THREE.PointsMaterial({ color: '#FFFFFF', size: 0.55, transparent: true, opacity: 0.9, depthWrite: false })
+      const sparkle = new THREE.Points(spkGeo, spkMat)
+      const respawn = (k: number) => {
+        const a = Math.random() * Math.PI * 2, r = 8 + Math.random() * 120
+        spkPos[k * 3] = Math.cos(a) * r; spkPos[k * 3 + 2] = Math.sin(a) * r
+      }
+      for (let k = 0; k < SPK; k++) respawn(k)
+      scene.add(sparkle)
 
       // ── Far mountains + sea stack ───────────────────────────────
       const rockMat = std('#5E7A72')
@@ -156,6 +193,8 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
 
       // ── Islands, one per department ─────────────────────────────
       const n = depts.length
+      const updates: ((t: number, dt: number) => void)[] = []
+      const foams: { m: T.Mesh; r: number }[] = []
       const islands: { crew?: import('./crew').CrewMember; crewBase?: T.Vector3; group: T.Group; anchor: T.Vector3; spin?: T.Object3D; flag: T.Mesh; pulse?: T.Mesh; beam?: T.Object3D; bob?: T.Object3D; swing?: T.Object3D }[] = []
       const sand = std('#E8D39C')
       const grass = std('#4DAA5A')
@@ -315,24 +354,41 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         group.rotation.y = -a + Math.PI / 2 // landmark faces the middle of the sea
         group.userData.href = d.href
 
-        group.add(mesh(new THREE.CylinderGeometry(6.2, 7.2, 1.4, 12), sand, 0, 0, 0))
-        const hill = mesh(new THREE.SphereGeometry(4.8, 10, 7), i % 2 ? grass : grass2, 0, 0.6, -0.6)
-        hill.scale.y = 0.38
-        group.add(hill)
-        group.add(mesh(new THREE.DodecahedronGeometry(1.4, 0), rockMat2, -4.2, 0.9, -2.4))
-        group.add(palm(4.1, -2.2, 4.4))
-        if (i % 3 === 0) group.add(palm(-3.3, 2.6, 3.6))
+        const grand = buildGrand({ THREE, std, mesh, gold, small }, d.key)
+        if (!grand?.replaceBase) {
+          const big = grand ? 1.35 : 1
+          const base = mesh(new THREE.CylinderGeometry(6.2 * big, 7.2 * big, 1.4, 14), sand, 0, 0, 0)
+          group.add(base)
+          const hill = mesh(new THREE.SphereGeometry(4.8 * big, 12, 7), i % 2 ? grass : grass2, 0, 0.6, -0.6)
+          hill.scale.y = 0.38
+          group.add(hill)
+          group.add(mesh(new THREE.DodecahedronGeometry(1.4, 0), rockMat2, -4.2 * big, 0.9, -2.4 * big))
+          group.add(palm(4.1 * big, -2.2 * big, 4.4))
+          if (i % 3 === 0) group.add(palm(-3.3 * big, 2.6 * big, 3.6))
+        }
+        if (grand) updates.push((t, dt) => grand.update?.(t, dt, !!d.alert))
 
-        const lm = landmark(d.key, d.color)
-        lm.g.position.set(0, 1.6, 0.6)
+        const lm = grand ? { g: grand.g } as ReturnType<typeof landmark> : landmark(d.key, d.color)
+        lm.g.position.set(0, grand ? (grand.replaceBase ? 0 : 1.2) : 1.6, grand ? 0 : 0.6)
         group.add(lm.g)
+        const labelY = grand ? grand.height + 2 : 11.5
 
         // Department flag in its colour
-        group.add(mesh(new THREE.CylinderGeometry(0.07, 0.07, 6.5, 5), std('#D8D8D8'), 3.2, 3.6, 2.4))
-        const flag = mesh(new THREE.PlaneGeometry(1.8, 1.1, 6, 1), new THREE.MeshStandardMaterial({ color: d.color, side: THREE.DoubleSide, roughness: 0.8 }), 4.1, 6.3, 2.4)
+        group.add(mesh(new THREE.CylinderGeometry(0.07, 0.07, 6.5, 5), std('#D8D8D8'), grand ? 6.4 : 3.2, 3.6, grand ? 4.2 : 2.4))
+        const flag = mesh(new THREE.PlaneGeometry(1.8, 1.1, 6, 1), new THREE.MeshStandardMaterial({ color: d.color, side: THREE.DoubleSide, roughness: 0.8 }), grand ? 7.3 : 4.1, 6.3, grand ? 4.2 : 2.4)
         group.add(flag)
 
         scene.add(group)
+        const foam = new THREE.Mesh(
+          new THREE.RingGeometry(1, 1.18, 40),
+          new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.45, depthWrite: false }),
+        )
+        foam.rotation.x = -Math.PI / 2
+        const fr = d.key === 'employees' ? 3.4 : grand ? (d.key === 'customer' ? 7.0 : 9.2) : 7.2
+        foam.scale.setScalar(fr)
+        foam.position.set(group.position.x, 0.75, group.position.z)
+        scene.add(foam)
+        foams.push({ m: foam, r: fr })
 
         // One crew member per island, standing on the beach facing the open sea.
         const crew = makeCrew(THREE, d.key, !small)
@@ -340,14 +396,53 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         if (crew) {
           const inward = new THREE.Vector3(-Math.cos(a), 0, -Math.sin(a))
           const side = new THREE.Vector3(-inward.z, 0, inward.x)
-          crewBase = group.position.clone().addScaledVector(inward, 2.2).addScaledVector(side, -3.6)
-          crewBase.y = 0.62
+          crewBase = group.position.clone().addScaledVector(inward, grand ? 5.6 : 2.2).addScaledVector(side, grand ? -4.6 : -3.6)
+          crewBase.y = grand?.replaceBase ? (d.key === 'customer' ? 2.2 : 0.4) : 0.62
           crew.root.position.copy(crewBase)
           crew.root.scale.setScalar(small ? 1.9 : 1.6)
           scene.add(crew.root)
         }
-        islands.push({ group, anchor: new THREE.Vector3(group.position.x, 11.5, group.position.z), flag, ...lm, crew: crew ?? undefined, crewBase })
+        islands.push({ group, anchor: new THREE.Vector3(group.position.x, labelY, group.position.z), flag, ...lm, crew: crew ?? undefined, crewBase })
       })
+
+      // ── Rope bridges linking neighbouring islands ────────────────
+      const plankMat = std('#9A6A3E')
+      const postMat = std('#5A3A22')
+      const ropeMat = new THREE.LineBasicMaterial({ color: '#C9A36B' })
+      const radiusOf = (k: number) => (depts[k].key === 'customer' ? 7.2 : ['admin', 'content', 'cash_in', 'vault', 'approvals'].includes(depts[k].key) ? 9.0 : depts[k].key === 'employees' ? 3.4 : 6.8)
+      for (let k = 0; k < n; k++) {
+        const A = islands[k].group.position, B = islands[(k + 1) % n].group.position
+        const dir = B.clone().sub(A).setY(0).normalize()
+        const p0 = A.clone().addScaledVector(dir, radiusOf(k) - 0.6)
+        const p1 = B.clone().addScaledVector(dir, -(radiusOf((k + 1) % n) - 0.6))
+        const len = p0.distanceTo(p1)
+        if (len < 2) continue
+        const bridge = new THREE.Group()
+        const planks = Math.max(4, Math.round(len / 0.75))
+        const yaw = Math.atan2(dir.x, dir.z)
+        const left: T.Vector3[] = [], right: T.Vector3[] = []
+        const side = new THREE.Vector3(dir.z, 0, -dir.x)
+        for (let j = 0; j <= planks; j++) {
+          const u = j / planks
+          const pt = p0.clone().lerp(p1, u)
+          pt.y = 1.15 - Math.sin(u * Math.PI) * 0.7
+          const pl = mesh(new THREE.BoxGeometry(2.2, 0.12, 0.5), plankMat, pt.x, pt.y, pt.z)
+          pl.rotation.y = yaw + Math.PI / 2
+          pl.rotation.z = Math.cos(u * Math.PI) * 0.12 * (dir.x >= 0 ? 1 : -1) * 0
+          bridge.add(pl)
+          left.push(pt.clone().addScaledVector(side, 1.05).setY(pt.y + 1.0))
+          right.push(pt.clone().addScaledVector(side, -1.05).setY(pt.y + 1.0))
+          if (j === 0 || j === planks || j % 4 === 0) {
+            for (const sgn of [1, -1]) {
+              const pp = pt.clone().addScaledVector(side, 1.05 * sgn)
+              bridge.add(mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.2, 5), postMat, pp.x, pt.y + 0.5, pp.z))
+            }
+          }
+        }
+        bridge.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(left), ropeMat))
+        bridge.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(right), ropeMat))
+        scene.add(bridge)
+      }
 
       // ── The ship (original design) ──────────────────────────────
       const sailTex = (() => {
@@ -545,7 +640,6 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
 
         // island life
         islands.forEach((s, i) => {
-          s.group.position.y = Math.sin(t * 0.6 + i) * 0.12
           if (s.spin) s.spin.rotation.y += dt * 0.9
           if (s.pulse) (s.pulse.material as T.MeshStandardMaterial).emissiveIntensity = 0.9 + Math.sin(t * 3 + i) * 0.4
           if (s.bob) s.bob.position.y = Math.abs(Math.sin(t * 2.2)) * 0.35
@@ -566,6 +660,18 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           r.rotation.y = Math.atan2(camera.position.x - r.position.x, camera.position.z - r.position.z)
           animateCrew(s.crew, t, i, !!depts[i].alert)
         })
+        updates.forEach((u) => u(t, dt))
+        foams.forEach((f, i) => {
+          const k = (Math.sin(t * 1.2 + i) + 1) / 2
+          f.m.scale.setScalar(f.r * (1 + k * 0.06))
+          ;(f.m.material as T.MeshBasicMaterial).opacity = 0.25 + k * 0.3
+        })
+        for (let k = 0; k < SPK; k++) {
+          if (Math.random() < 0.04) respawn(k)
+          spkPos[k * 3 + 1] = wave(spkPos[k * 3], spkPos[k * 3 + 2], t) + 0.08
+        }
+        spkGeo.attributes.position.needsUpdate = true
+        spkMat.opacity = 0.65 + Math.sin(t * 7) * 0.25
         clouds.rotation.y = t * 0.01
 
         controls.update()
@@ -604,7 +710,7 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           const mat = m.material as T.Material | T.Material[] | undefined
           ;(Array.isArray(mat) ? mat : mat ? [mat] : []).forEach((x) => x.dispose())
         })
-        sailTex.dispose(); stripeTex.dispose()
+        sailTex.dispose(); stripeTex.dispose(); envTex.dispose(); pmrem.dispose(); glowTex.dispose()
         renderer.dispose()
         renderer.domElement.remove()
       }

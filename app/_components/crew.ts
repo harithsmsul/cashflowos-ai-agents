@@ -114,11 +114,18 @@ export function makeCrew(THREE: typeof import('three'), key: string, shadows: bo
   const head = new THREE.Group()
   head.position.y = 2.6
   body.add(head)
-  add(head, new THREE.BoxGeometry(0.66, 0.68, 0.62), skin, 0, 0, 0)
-  add(head, new THREE.BoxGeometry(0.09, 0.11, 0.04), dark, -0.15, 0.06, 0.32)
-  add(head, new THREE.BoxGeometry(0.09, 0.11, 0.04), dark, 0.15, 0.06, 0.32)
-  add(head, new THREE.BoxGeometry(0.22, 0.05, 0.04), std('#7A3B2E'), 0, -0.16, 0.32) // smile
-  add(head, new THREE.BoxGeometry(0.1, 0.12, 0.1), skin, 0, -0.04, 0.36) // nose
+  add(head, new THREE.SphereGeometry(0.4, 16, 12), std(d.skin, { flatShading: false }), 0, 0, 0).scale.set(1, 0.98, 0.92)
+  // Chibi face: big shiny eyes, rosy cheeks, small smile
+  const eyeWhite = std('#FFFFFF', { flatShading: false, roughness: 0.3 })
+  const pupil = std('#1B1E26', { flatShading: false, roughness: 0.2 })
+  const shine = new THREE.MeshBasicMaterial({ color: '#FFFFFF' })
+  for (const sx of [-0.15, 0.15]) {
+    add(head, new THREE.SphereGeometry(0.11, 12, 10), eyeWhite, sx, 0.04, 0.3).scale.set(1, 1.25, 0.5)
+    add(head, new THREE.SphereGeometry(0.075, 12, 10), pupil, sx, 0.03, 0.345).scale.set(1, 1.3, 0.5)
+    add(head, new THREE.SphereGeometry(0.025, 6, 5), shine, sx + 0.025, 0.08, 0.38)
+    add(head, new THREE.SphereGeometry(0.06, 8, 6), std('#F28B8B', { transparent: true, opacity: 0.55 }), sx * 1.6, -0.12, 0.31).scale.set(1, 0.6, 0.3)
+  }
+  add(head, new THREE.TorusGeometry(0.06, 0.018, 5, 10, Math.PI), std('#7A3B2E'), 0, -0.15, 0.32).rotation.z = Math.PI // smile
   if (d.hair) add(head, new THREE.BoxGeometry(0.7, 0.22, 0.66), std(d.hair), 0, 0.28, -0.04)
   if (d.beard) add(head, new THREE.BoxGeometry(0.62, 0.3, 0.2), std(d.beard), 0, -0.3, 0.24)
 
@@ -234,6 +241,9 @@ export function makeCrew(THREE: typeof import('three'), key: string, shadows: bo
     }
   }
 
+  head.scale.setScalar(1.65)
+  head.position.y = 2.72
+  body.scale.set(1, 0.92, 1)
   return { root, body, head, armL, armR, prop, anim: d.anim }
 }
 
