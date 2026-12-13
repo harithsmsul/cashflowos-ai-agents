@@ -67,7 +67,7 @@ export default function Login() {
     <div className="login-wrap">
       <form className="login-card" onSubmit={submit}>
         <div className="brand" style={{ marginBottom: 8 }}>
-          <span className="logo" aria-hidden="true">🤖</span> CashFlowOS AI Agents
+          <img className="logo" src="/icons/emblem.svg" alt="" aria-hidden="true" /> One Piece Smart Money
         </div>
 
         {needsSetup ? (

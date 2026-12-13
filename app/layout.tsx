@@ -8,10 +8,11 @@ import { getCurrentUser } from '@/lib/auth'
 import { supabaseConfigured } from '@/lib/supabase'
 
 export const metadata: Metadata = {
-  title: 'CashFlowOS AI Agents 🤖',
+  title: 'One Piece Smart Money',
   description: 'Your Money Robot — one AI HQ for the whole business.',
   manifest: '/manifest.webmanifest',
-  appleWebApp: { capable: true, title: 'CashFlowOS', statusBarStyle: 'black-translucent' },
+  icons: { icon: '/icons/emblem.svg', apple: '/icons/icon-192.png' },
+  appleWebApp: { capable: true, title: 'Smart Money', statusBarStyle: 'black-translucent' },
 }
 
 // theme-color drives the phone status-bar tint when installed to the home screen.
@@ -41,7 +42,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <div className="app">
           {/* Desktop sidebar — hidden on phones (BottomNav takes over ≤768px). */}
           <aside className="side">
-            <div className="brand"><span className="logo" aria-hidden="true">🤖</span> CashFlowOS AI Agents</div>
+            <div className="brand"><img className="logo" src="/icons/emblem.svg" alt="" aria-hidden="true" /> One Piece Smart Money</div>
             <Nav pendingCount={pending} isAdmin={isAdmin} userName={me?.name} />
             <p className="hint">One <code>records</code> table behind every tab. Your robots live in <code>agents/</code>.</p>
           </aside>

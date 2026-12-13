@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-100 -100 200 200">
+  <!-- Original crew emblem: rope ring, teal badge, crossed bones, friendly skull
+       in a navy captain hat with a gold RM coin. Same design as the ship's sail. -->
+  <circle r="96" fill="#7A4E2A"/>
+  <circle r="88" fill="none" stroke="#C79B67" stroke-width="6" stroke-dasharray="11 7"/>
+  <circle r="79" fill="#167F86"/>
+  <g stroke="#F7F1E3" stroke-width="15" stroke-linecap="round">
+    <line x1="-58" y1="-46" x2="58" y2="50"/>
+    <line x1="58" y1="-46" x2="-58" y2="50"/>
+  </g>
+  <g fill="#F7F1E3">
+    <circle cx="-64" cy="-44" r="9"/><circle cx="-54" cy="-52" r="9"/>
+    <circle cx="52" cy="52" r="9"/><circle cx="62" cy="44" r="9"/>
+    <circle cx="52" cy="-48" r="9"/><circle cx="62" cy="-40" r="9"/>
+    <circle cx="-64" cy="48" r="9"/><circle cx="-54" cy="56" r="9"/>
+  </g>
+  <ellipse cx="0" cy="4" rx="38" ry="36" fill="#FBF7EE"/>
+  <rect x="-22" y="28" width="44" height="24" fill="#FBF7EE"/>
+  <g stroke="#6B5E4E" stroke-width="2">
+    <line x1="-17" y1="34" x2="-17" y2="50"/><line x1="-8.5" y1="34" x2="-8.5" y2="50"/>
+    <line x1="0" y1="34" x2="0" y2="50"/><line x1="8.5" y1="34" x2="8.5" y2="50"/>
+    <line x1="17" y1="34" x2="17" y2="50"/>
+  </g>
+  <ellipse cx="-14" cy="8" rx="10" ry="12" fill="#20232B"/>
+  <ellipse cx="14" cy="8" rx="10" ry="12" fill="#20232B"/>
+  <path d="M0 18 L-5 27 L5 27 Z" fill="#20232B"/>
+  <circle cx="-11" cy="4" r="3" fill="#FFF"/><circle cx="17" cy="4" r="3" fill="#FFF"/>
+  <ellipse cx="0" cy="-26" rx="58" ry="11" fill="#1D4E89"/>
+  <path d="M-34 -28 Q-30 -66 0 -66 Q30 -66 34 -28 Z" fill="#1D4E89"/>
+  <rect x="-34" y="-38" width="68" height="9" fill="#F5B83D"/>
+  <circle cx="0" cy="-50" r="11" fill="#F5B83D" stroke="#B9822A" stroke-width="2.5"/>
+  <text x="0" y="-46.5" text-anchor="middle" font-family="system-ui, sans-serif" font-weight="700" font-size="10" fill="#7A4E12">RM</text>
+</svg>
