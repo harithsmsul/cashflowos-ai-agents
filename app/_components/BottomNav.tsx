@@ -24,11 +24,14 @@ const MORE: MoreTab[] = [
   { href: '/vault', label: 'Vault', ico: '🗄️' },
 ]
 
-export default function BottomNav() {
+export default function BottomNav({ isAdmin, loggedIn }: { isAdmin?: boolean; loggedIn?: boolean }) {
   const path = usePathname()
   const [moreOpen, setMoreOpen] = useState(false)
   const more: MoreTab[] = [
     ...MORE,
+    ...(loggedIn
+      ? [...(isAdmin ? [{ href: '/admin', label: 'Admin', ico: '🛡️' }] : []), { href: '/account', label: 'My account', ico: '👤' }]
+      : [{ href: '/login', label: 'Admin login', ico: '🔒' }]),
   ]
   const moreActive = more.some(t => t.href === path)
   return (

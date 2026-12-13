@@ -13,11 +13,13 @@ import { revalidatePath } from 'next/cache'
 import { claim, executeClaimed, summarizeResult } from '@/lib/actions'
 import { editMessageReplyMarkup, sendMessage } from '@/lib/telegram'
 import { logRun } from '@/lib/runs'
+import { getCurrentUser } from '@/lib/auth'
 
-// The website is open and view-only: nobody approves here (the buttons are
-// hidden, and this check stops a hand-crafted request too). Decide in Telegram.
+// Only the admin may decide. Staff are read-only (the buttons are hidden for them,
+// and this check stops a hand-crafted request too).
 async function adminOnly(): Promise<{ ok: false; message: string } | null> {
-  return { ok: false, message: 'Approve or reject from Telegram.' }
+  const me = await getCurrentUser().catch(() => null)
+  return me?.role === 'admin' ? null : { ok: false, message: 'Only the admin can approve or reject.' }
 }
 
 // In-app decisions are made by the owner. Stamp their chat id if we know it.

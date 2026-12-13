@@ -36,12 +36,14 @@ export const TABS = NAV_GROUPS.flatMap(g => g.tabs)
 // `pendingCount` is an optional seam: pass it (from a server component that
 // already knows the number) to show the clay 🙋 badge on Approvals. We never
 // fetch here — a client nav must stay free of its own server round-trips.
-export default function Nav({ pendingCount }: { pendingCount?: number }) {
+export default function Nav({ pendingCount, isAdmin, userName, loggedIn }: { pendingCount?: number; isAdmin?: boolean; userName?: string; loggedIn?: boolean }) {
   const path = usePathname()
   const groups = [
     ...NAV_GROUPS,
-    { label: 'Account', tabs: [
-    ] },
+    { label: 'Admin', tabs: loggedIn ? [
+      ...(isAdmin ? [{ href: '/admin', label: 'Admin' }] : []),
+      { href: '/account', label: userName ? `My account · ${userName}` : 'My account' },
+    ] : [{ href: '/login', label: '🔒 Admin login' }] },
   ]
   return (
     <nav className="nav">

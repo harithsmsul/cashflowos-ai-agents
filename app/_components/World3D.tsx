@@ -25,16 +25,25 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
   const labelRefs = useRef<(HTMLAnchorElement | null)[]>([])
   const router = useRouter()
   const [failed, setFailed] = useState(false)
-  const [walking, setWalking] = useState(false)
+  // 'look' = orbit camera, 'walk' = the skipper walks/jumps/flies, 'sail' = you steer the ship
+  const [mode, setModeState] = useState<'look' | 'walk' | 'sail'>('look')
+  const [flying, setFlying] = useState(false)
   const [near, setNear] = useState<number | null>(null)
-  const walkRef = useRef(false)
+  const modeRef = useRef<'look' | 'walk' | 'sail'>('look')
+  const flyRef = useRef(false)
   const nearRef = useRef<number | null>(null)
   const keysRef = useRef<Set<string>>(new Set())
-  const toggleWalk = (on: boolean) => {
-    walkRef.current = on
-    setWalking(on)
-    if (!on) { nearRef.current = null; setNear(null); keysRef.current.clear() }
+  const bubbleRef = useRef<HTMLDivElement>(null)
+  const walking = mode === 'walk'
+  const sailing = mode === 'sail'
+  const setMode = (m: 'look' | 'walk' | 'sail') => {
+    modeRef.current = m
+    setModeState(m)
+    keysRef.current.clear()
+    if (m !== 'walk') { nearRef.current = null; setNear(null); flyRef.current = false; setFlying(false) }
   }
+  const toggleWalk = (on: boolean) => setMode(on ? 'walk' : 'look')
+  const toggleFly = () => { flyRef.current = !flyRef.current; setFlying(flyRef.current) }
   const deptKey = depts.map((d) => d.key).join(',')
 
   useEffect(() => {
@@ -172,9 +181,75 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         return new THREE.CanvasTexture(c)
       })()
       const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, fog: false, depthWrite: false, transparent: true }))
-      sunGlow.position.copy(sun.position).normalize().multiplyScalar(420)
-      sunGlow.scale.setScalar(150)
+      // put the sun where the camera can see it: low over the sea, behind the far islands
+      const sunDir = new THREE.Vector3(-0.55, 0.1, -0.83).normalize()
+      sunGlow.position.copy(sunDir).multiplyScalar(420)
+      sunGlow.scale.setScalar(170)
       scene.add(sunGlow)
+      // the sun itself: a bright disc with slowly turning rays
+      const sunDisc = new THREE.Mesh(
+        new THREE.CircleGeometry(17, 48),
+        new THREE.MeshBasicMaterial({ color: '#FFF4C2', fog: false, depthWrite: false, transparent: true }),
+      )
+      sunDisc.position.copy(sunDir).multiplyScalar(410)
+      sunDisc.lookAt(0, 0, 0)
+      scene.add(sunDisc)
+      const rayTex = (() => {
+        const c = document.createElement('canvas')
+        c.width = c.height = 256
+        const x = c.getContext('2d')!
+        x.translate(128, 128)
+        for (let k = 0; k < 16; k++) {
+          x.rotate((Math.PI * 2) / 16)
+          const gr = x.createLinearGradient(0, 0, 0, -128)
+          gr.addColorStop(0, 'rgba(255,236,170,.75)'); gr.addColorStop(1, 'rgba(255,236,170,0)')
+          x.fillStyle = gr
+          x.beginPath(); x.moveTo(-7, 0); x.lineTo(0, k % 2 ? -100 : -128); x.lineTo(7, 0); x.closePath(); x.fill()
+        }
+        return new THREE.CanvasTexture(c)
+      })()
+      const sunRays = new THREE.Mesh(
+        new THREE.PlaneGeometry(110, 110),
+        new THREE.MeshBasicMaterial({ map: rayTex, fog: false, depthWrite: false, transparent: true, blending: THREE.AdditiveBlending }),
+      )
+      sunRays.position.copy(sunDir).multiplyScalar(412)
+      sunRays.lookAt(0, 0, 0)
+      scene.add(sunRays)
+      sun.position.copy(sunDir).multiplyScalar(140).setY(95) // light comes from the visible sun
+
+      // ── Birds: a few seagulls gliding and flapping around the islands ──
+      const birdMat = new THREE.MeshStandardMaterial({ color: '#F7F7F2', side: THREE.DoubleSide, roughness: 0.8 })
+      const tipMat = new THREE.MeshStandardMaterial({ color: '#3A3F48', side: THREE.DoubleSide })
+      const wingGeo = new THREE.BufferGeometry()
+      wingGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, -0.35, 0, 0, 0.45, 2.2, 0, 0.1], 3))
+      wingGeo.computeVertexNormals()
+      const tipGeo = new THREE.BufferGeometry()
+      tipGeo.setAttribute('position', new THREE.Float32BufferAttribute([1.6, 0.01, -0.02, 1.6, 0.01, 0.25, 2.2, 0.01, 0.1], 3))
+      tipGeo.computeVertexNormals()
+      const birds: { g: T.Group; wl: T.Object3D; wr: T.Object3D; r: number; y: number; sp: number; ph: number; dir: number }[] = []
+      for (let k = 0; k < (small ? 7 : 14); k++) {
+        const g = new THREE.Group()
+        const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.9, 3, 6), birdMat)
+        body.rotation.x = Math.PI / 2
+        g.add(body)
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 6, 5), birdMat)
+        head.position.z = 0.65
+        g.add(head)
+        const beak = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.25, 4), std('#F5B83D'))
+        beak.rotation.x = Math.PI / 2; beak.position.z = 0.9
+        g.add(beak)
+        const mkWing = (s: number) => {
+          const w = new THREE.Group()
+          w.add(new THREE.Mesh(wingGeo, birdMat), new THREE.Mesh(tipGeo, tipMat))
+          w.scale.x = s
+          g.add(w)
+          return w
+        }
+        const wl = mkWing(1), wr = mkWing(-1)
+        g.scale.setScalar(small ? 1.3 : 1.1)
+        scene.add(g)
+        birds.push({ g, wl, wr, r: 30 + Math.random() * 55, y: 8 + Math.random() * 26, sp: 0.12 + Math.random() * 0.1, ph: Math.random() * 7, dir: k % 3 === 0 ? -1 : 1 })
+      }
 
       // Floating light motes drifting between the islands
       const SPK = small ? 120 : 260
@@ -451,6 +526,9 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         scene.add(sp)
         splashes.push(sp)
       })
+      // Each plank remembers where it rests so the bridge can sway and bounce.
+      const bridgeParts: { pl: T.Mesh; wb: T.Mesh; base: T.Vector3; side: T.Vector3; u: number; k: number; posts: T.Mesh[] }[] = []
+      const bridgeRopes: { line: T.Line; pts: T.Vector3[]; parts: number[]; sgn: number }[] = []
       for (let k = 0; k < n; k++) {
         const A = islands[k].group.position, B = islands[(k + 1) % n].group.position
         const dir = B.clone().sub(A).setY(0).normalize()
@@ -463,6 +541,7 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         const yaw = Math.atan2(dir.x, dir.z)
         const left: T.Vector3[] = [], right: T.Vector3[] = []
         const side = new THREE.Vector3(dir.z, 0, -dir.x)
+        const first = bridgeParts.length
         for (let j = 0; j <= planks; j++) {
           const u = j / planks
           const pt = p0.clone().lerp(p1, u)
@@ -477,15 +556,23 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           walkGroup.add(wb)
           left.push(pt.clone().addScaledVector(side, 1.05).setY(pt.y + 1.0))
           right.push(pt.clone().addScaledVector(side, -1.05).setY(pt.y + 1.0))
+          const posts: T.Mesh[] = []
           if (j === 0 || j === planks || j % 4 === 0) {
             for (const sgn of [1, -1]) {
               const pp = pt.clone().addScaledVector(side, 1.05 * sgn)
-              bridge.add(mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.2, 5), postMat, pp.x, pt.y + 0.5, pp.z))
+              const post = mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.2, 5), postMat, pp.x, pt.y + 0.5, pp.z)
+              post.userData.off = pp.clone().sub(pt).setY(0.5)
+              bridge.add(post)
+              posts.push(post)
             }
           }
+          bridgeParts.push({ pl, wb, base: pt.clone(), side, u, k, posts })
         }
-        bridge.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(left), ropeMat))
-        bridge.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(right), ropeMat))
+        const idx = Array.from({ length: planks + 1 }, (_, j) => first + j)
+        const lineL = new THREE.Line(new THREE.BufferGeometry().setFromPoints(left), ropeMat)
+        const lineR = new THREE.Line(new THREE.BufferGeometry().setFromPoints(right), ropeMat)
+        bridge.add(lineL, lineR)
+        bridgeRopes.push({ line: lineL, pts: left, parts: idx, sgn: 1 }, { line: lineR, pts: right, parts: idx, sgn: -1 })
         islandsGroup.add(bridge)
       }
 
@@ -622,24 +709,39 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       // ── Walk mode: the skipper walks the islands and bridges ──────
       const player = makeCrew(THREE, 'skipper', !small)!
       player.root.scale.setScalar(1.5)
+      player.root.rotation.order = 'YXZ' // lean forward when flying
       player.root.visible = false
       scene.add(player.root)
-      const pState = { placed: false, yaw: 0, pos: new THREE.Vector3() }
+      const pState = { placed: false, yaw: 0, pos: new THREE.Vector3(), vy: 0, grounded: true }
       const downV = new THREE.Vector3(0, -1, 0)
       const groundRay = new THREE.Raycaster()
       groundRay.far = 9
       const rayFrom = new THREE.Vector3()
-      const groundAt = (x: number, y: number, z: number) => {
-        groundRay.set(rayFrom.set(x, y + 3, z), downV)
+      const groundAt = (x: number, y: number, z: number, reach = 9, lift = 3) => {
+        groundRay.far = reach
+        groundRay.set(rayFrom.set(x, y + lift, z), downV)
         const hit = groundRay.intersectObject(walkGroup, true)[0]
         return hit ? hit.point.y : null
       }
-      let wasWalking = false
+      // put the walker back on an island (start, or after a splash into the sea)
+      const placeOn = (i: number) => {
+        const c = islands[i].group.position
+        const inward = new THREE.Vector3(-c.x, 0, -c.z).normalize()
+        pState.pos.copy(c).addScaledVector(inward, radiusOf(i) - 1.5)
+        pState.pos.y = c.y + (islands[i].ground ?? 0.6) + islandsGroup.position.y
+        const nx = islands[(i + 1) % n].group.position
+        pState.yaw = Math.atan2(nx.x - pState.pos.x, nx.z - pState.pos.z)
+        pState.vy = 0
+        pState.grounded = true
+      }
+      // the ship: auto-sails a loop, or you take the wheel in Sail mode
+      const sState = { x: 24, z: 0, hd: 0, speed: 1.7 }
+      let wasMode: 'look' | 'walk' | 'sail' = 'look'
       const savedCam = new THREE.Vector3()
       const lookAtP = new THREE.Vector3()
       const v2 = new THREE.Vector3()
       let nearIdx = -1
-      if (process.env.NODE_ENV !== 'production') (window as unknown as { __cfoWalk?: unknown }).__cfoWalk = { pState, islands: islands.map((s) => s.group.position) }
+      if (process.env.NODE_ENV !== 'production') (window as unknown as { __cfoWalk?: unknown }).__cfoWalk = { pState, sState, camera, islands: islands.map((s) => s.group.position), crews: islands.map((s) => s.crew?.root) }
       const reportNear = (i: number) => { nearIdx = i; nearRef.current = i < 0 ? null : i; setNear(i < 0 ? null : i) }
 
       // ── Controls ────────────────────────────────────────────────
@@ -662,11 +764,72 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       const ptr = new THREE.Vector2()
       let downAt: [number, number] | null = null
       const onDown = (e: PointerEvent) => { downAt = [e.clientX, e.clientY] }
+      // ── Interacting figures: click a crew member and they jump, cheer and talk ──
+      const LINES: Record<string, (d: Dept) => string[]> = {
+        cash_in: (d) => [`Ahoy! ${d.stat} has come in. Keep it flowing! 💰`, 'Every coin counts, captain!'],
+        cash_out: (d) => [`We've spent ${d.stat}. I write down every coin.`, 'Receipts go to Telegram, I file them here.'],
+        lead: (d) => [`Land ho! ${d.stat} on the horizon.`, 'I spot new leads with my spyglass 🔭'],
+        customer: (d) => [`Welcome to the harbour! ${d.stat}.`, 'Happy customers come back again!'],
+        content: (d) => [`Rolling! 🎬 ${d.stat}.`, 'Lights, camera, content!'],
+        task: (d) => [`${d.stat} on the board.`, 'Done is better than perfect, matey!'],
+        approvals: (d) => [d.alert ? `Ding ding! 🔔 ${d.stat} — check Telegram!` : 'All quiet. Nothing waiting for you.', 'I ring the bell when a robot needs your yes.'],
+        employees: (d) => [`Beep boop! ${d.stat} at your service 🤖`, 'We robots never sleep.'],
+        vault: (d) => [`${d.stat} locked safe in the vault 🗄️`, 'Only the captain has the keys.'],
+        admin: (d) => [`Admiral here. ${d.stat} on the crew list.`, 'Steady as she goes!'],
+      }
+      const reactAt: number[] = islands.map(() => -99)
+      let skipperReactAt = -99
+      let bubbleObj: T.Object3D | null = null
+      let bubbleUntil = 0
+      const talkCount: number[] = islands.map(() => 0)
+      const say = (text: string, obj: T.Object3D) => {
+        bubbleObj = obj
+        bubbleUntil = t + 4.5
+        if (bubbleRef.current) bubbleRef.current.textContent = text
+      }
+      const poke = (i: number) => {
+        const d = depts[i]
+        const lines = (LINES[d.key] ?? (() => [`${d.emoji} ${d.name}: ${d.stat}`]))(d)
+        reactAt[i] = t
+        say(lines[talkCount[i]++ % lines.length], islands[i].crew!.root)
+      }
+      // an invisible, bigger "hit box" round each figure makes them easy to click
+      const hitMat = new THREE.MeshBasicMaterial({ visible: false })
+      const hitGeo = new THREE.CylinderGeometry(1.3, 1.3, 3.4, 8)
+      const crewRoots = () => {
+        const out: T.Object3D[] = []
+        const add = (root: T.Object3D, idx: number) => {
+          root.userData.crewIdx = idx
+          const hb = new THREE.Mesh(hitGeo, hitMat)
+          hb.position.y = 1.5
+          root.add(hb)
+          out.push(root)
+        }
+        islands.forEach((s, i) => { if (s.crew) add(s.crew.root, i) })
+        add(skipper.root, -2)
+        return out
+      }
+      const crewList = crewRoots()
+      const crewHit = () => {
+        const hit = ray.intersectObjects(crewList, true)[0]
+        if (!hit) return null
+        let o: T.Object3D | null = hit.object
+        while (o && o.userData.crewIdx === undefined) o = o.parent
+        return o ? (o.userData.crewIdx as number) : null
+      }
       const onUp = (e: PointerEvent) => {
         if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 6) return
         const r = renderer.domElement.getBoundingClientRect()
         ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
         ray.setFromCamera(ptr, camera)
+        const who = crewHit()
+        if (who === -2) {
+          skipperReactAt = t
+          say(modeRef.current === 'sail' ? 'Full sail ahead! ⛵' : 'Press ⛵ Sail to take the wheel, captain!', skipper.root)
+          return
+        }
+        if (who !== null) { poke(who); return }
+        if (modeRef.current !== 'look') return
         const hit = ray.intersectObjects(islands.map((s) => s.group), true)[0]
         if (!hit) return
         let o: T.Object3D | null = hit.object
@@ -678,8 +841,8 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         const r = renderer.domElement.getBoundingClientRect()
         ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
         ray.setFromCamera(ptr, camera)
-        const over = ray.intersectObjects(islands.map((s) => s.group), true).length > 0
-        renderer.domElement.style.cursor = over ? 'pointer' : 'grab'
+        const over = crewHit() !== null || (modeRef.current === 'look' && ray.intersectObjects(islands.map((s) => s.group), true).length > 0)
+        renderer.domElement.style.cursor = over ? 'pointer' : modeRef.current === 'look' ? 'grab' : 'default'
       }
       renderer.domElement.addEventListener('pointerdown', onDown)
       renderer.domElement.addEventListener('pointerup', onUp)
@@ -739,18 +902,74 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           for (let k = 0; k < fp.count; k++) { const x0 = flagBase0[k * 3]; fp.setZ(k, Math.sin(x0 * 2.5 + t * 6) * 0.15 * (x0 + 1.2)) }
           fp.needsUpdate = true
         }
+        const mode = modeRef.current
+        skipper.anim = t - skipperReactAt < 2 ? 'cheer' : mode === 'sail' ? 'wave' : 'cross'
         animateCrew(skipper, t, 4, false)
         clouds.children.forEach((c, k) => { c.position.x += Math.sin(k) * dt * 0.6 })
 
-        // ship sails a loop between the islands
-        const sa = t * 0.07
-        const sr = 24
-        const sx = Math.cos(sa) * sr, sz = Math.sin(sa) * sr
-        const fx = -Math.sin(sa), fz = Math.cos(sa) // heading
+        // sun rays turn slowly; birds glide in circles and flap now and then
+        sunRays.rotation.z += dt * 0.03
+        birds.forEach((b) => {
+          const a = t * b.sp * b.dir + b.ph
+          b.g.position.set(Math.cos(a) * b.r, b.y + Math.sin(t * 0.7 + b.ph) * 2, Math.sin(a) * b.r)
+          b.g.rotation.set(0, b.dir > 0 ? -a : Math.PI - a, b.dir * 0.25)
+          const flap = Math.sin(t * 9 + b.ph) > -0.2 && Math.sin(t * 0.6 + b.ph) > 0 ? Math.sin(t * 11 + b.ph) * 0.6 : 0.12
+          b.wl.rotation.z = flap
+          b.wr.rotation.z = -flap
+        })
+
+        // swaying rope bridges (the walk surface sways with them)
+        bridgeParts.forEach((p) => {
+          const amp = Math.sin(p.u * Math.PI)
+          const bounce = Math.sin(t * 2.2 + p.k * 1.3 + p.u * 4) * 0.28 * amp
+          const sway = Math.sin(t * 1.1 + p.k) * 0.35 * amp
+          const x = p.base.x + p.side.x * sway, z = p.base.z + p.side.z * sway, y = p.base.y + bounce
+          p.pl.position.set(x, y, z)
+          p.pl.rotation.x = Math.cos(t * 1.1 + p.k) * 0.12 * amp
+          p.wb.position.set(x, y - 0.04, z)
+          p.posts.forEach((q) => q.position.set(x + q.userData.off.x, y + 0.5, z + q.userData.off.z))
+        })
+        bridgeRopes.forEach((r) => {
+          const pos = r.line.geometry.attributes.position as T.BufferAttribute
+          r.parts.forEach((pi, j) => {
+            const p = bridgeParts[pi]
+            pos.setXYZ(j, p.pl.position.x + p.side.x * 1.05 * r.sgn, p.pl.position.y + 1.0, p.pl.position.z + p.side.z * 1.05 * r.sgn)
+          })
+          pos.needsUpdate = true
+        })
+
+        // the ship: autopilot follows a loop round the islands, Sail mode = you steer
+        {
+          const keys = keysRef.current
+          if (mode === 'sail') {
+            const thr = (keys.has('f') ? 1 : 0) - (keys.has('b') ? 1 : 0)
+            const turn = (keys.has('l') ? 1 : 0) - (keys.has('r') ? 1 : 0)
+            sState.speed += thr * 9 * dt
+            if (!thr) sState.speed *= 1 - dt * 0.25
+            sState.speed = Math.max(-4, Math.min(18, sState.speed))
+            sState.hd += turn * dt * (0.5 + Math.min(1, Math.abs(sState.speed) / 8)) * 0.9
+          } else {
+            const a = Math.atan2(sState.z, sState.x) + 0.35
+            const tx = Math.cos(a) * 24, tz = Math.sin(a) * 24
+            const want = Math.atan2(tx - sState.x, tz - sState.z)
+            let dh = want - sState.hd
+            dh = Math.atan2(Math.sin(dh), Math.cos(dh))
+            sState.hd += Math.max(-0.5, Math.min(0.5, dh)) * dt
+            sState.speed += (2.2 - sState.speed) * dt * 0.5
+          }
+          if (still && mode !== 'sail') sState.speed = 0
+          sState.x += Math.sin(sState.hd) * sState.speed * dt
+          sState.z += Math.cos(sState.hd) * sState.speed * dt
+          const rr = Math.hypot(sState.x, sState.z)
+          if (rr > 230) { sState.x *= 230 / rr; sState.z *= 230 / rr; sState.speed *= 0.5 }
+        }
+        const sx = sState.x, sz = sState.z
+        const fx = Math.sin(sState.hd), fz = Math.cos(sState.hd) // heading
         const ahead = wave(sx + fx * 5, sz + fz * 5, t), behind = wave(sx - fx * 5, sz - fz * 5, t)
         const port = wave(sx - fz * 2.5, sz + fx * 2.5, t), stbd = wave(sx + fz * 2.5, sz - fx * 2.5, t)
         ship.position.set(sx, OY + (ahead + behind) / 2 + 0.3, sz)
-        ship.rotation.set((port - stbd) * 0.12, -sa - Math.PI / 2, Math.atan2(ahead - behind, 10))
+        ship.rotation.set((port - stbd) * 0.12, sState.hd - Math.PI / 2, Math.atan2(ahead - behind, 10))
+        ship.updateMatrixWorld()
 
         // bow spray
         const bow = new THREE.Vector3(5.2, 0.8, 0).applyMatrix4(ship.matrixWorld)
@@ -789,7 +1008,18 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           const r = s.crew.root
           r.position.set(s.crewBase.x, s.crewBase.y + s.group.position.y, s.crewBase.z)
           r.rotation.y = Math.atan2(camera.position.x - r.position.x, camera.position.z - r.position.z)
+          // a clicked (or greeted) crew member hops, spins and cheers for ~2s
+          const since = t - reactAt[i]
+          const base = s.crew.anim
+          if (since < 2) {
+            s.crew.anim = 'cheer'
+            r.position.y += Math.abs(Math.sin(since * Math.PI * 2)) * 1.2 * (1 - since / 2)
+            r.rotation.y += since < 0.6 ? since * Math.PI * 2 / 0.6 : 0
+          }
           animateCrew(s.crew, t, i, !!depts[i].alert)
+          s.crew.anim = base
+          // walking past someone? they say hello (once in a while)
+          if (mode === 'walk' && since > 12 && t > bubbleUntil && pState.pos.distanceTo(r.position) < 5) poke(i)
         })
         updates.forEach((u) => u(t, dt))
         for (let k = 0; k < SPK; k++) {
@@ -801,59 +1031,81 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         spkMat.opacity = 0.65 + Math.sin(t * 7) * 0.25
         clouds.rotation.y = t * 0.01
 
-        // walk mode
-        const walking = walkRef.current
-        if (walking !== wasWalking) {
-          wasWalking = walking
-          player.root.visible = walking
-          skipper.root.visible = !walking
-          controls.enabled = !walking
-          if (walking) {
-            savedCam.copy(camera.position)
-            if (!pState.placed) {
-              const c = islands[0].group.position
-              const inward = new THREE.Vector3(-c.x, 0, -c.z).normalize()
-              pState.pos.copy(c).addScaledVector(inward, radiusOf(0) - 1.5)
-              pState.pos.y = c.y + (islands[0].ground ?? 0.6) + islandsGroup.position.y
-              const nx = islands[1 % n].group.position
-              pState.yaw = Math.atan2(nx.x - pState.pos.x, nx.z - pState.pos.z)
-              pState.placed = true
-            }
+        // ── modes: look (orbit) / walk (jump + fly) / sail (steer the ship) ──
+        if (mode !== wasMode) {
+          if (wasMode === 'look') savedCam.copy(camera.position)
+          wasMode = mode
+          player.root.visible = mode === 'walk'
+          skipper.root.visible = mode !== 'walk' // the skipper hops off the ship to walk
+          controls.enabled = mode === 'look'
+          if (mode === 'walk') {
+            if (!pState.placed) { placeOn(0); pState.placed = true }
             lookAtP.copy(pState.pos)
+          } else if (mode === 'sail') {
+            lookAtP.copy(ship.position)
+            reportNear(-1)
           } else {
             camera.position.copy(savedCam)
             reportNear(-1)
           }
         }
-        if (walking) {
+        if (mode === 'walk') {
           walkGroup.position.copy(islandsGroup.position)
           walkGroup.rotation.copy(islandsGroup.rotation)
           walkGroup.updateMatrixWorld(true)
           const keys = keysRef.current
+          const flyOn = flyRef.current
           const turn = (keys.has('l') ? 1 : 0) - (keys.has('r') ? 1 : 0)
           const fwd = (keys.has('f') ? 1 : 0) - (keys.has('b') ? 1 : 0)
+          const up = keys.has('u'), down = keys.has('dn')
           pState.yaw += turn * dt * 2.4
-          if (fwd) {
-            // Try straight ahead; at an edge, slide along the rim (so you find
-            // the bridges without precise steering). No ground anywhere = stop.
-            const step = (small ? 8 : 9) * fwd * dt
-            for (const off of [0, 0.45, -0.45, 0.9, -0.9, 1.35, -1.35]) {
-              const yw = pState.yaw + off
-              const nx = pState.pos.x + Math.sin(yw) * step, nz = pState.pos.z + Math.cos(yw) * step
-              const gy = groundAt(nx, pState.pos.y, nz)
-              if (gy !== null && gy - pState.pos.y < 1.8) {
-                pState.pos.set(nx, gy, nz)
-                if (off) pState.yaw += off * dt * 3 // gently turn to follow the path
-                break
+          if (pState.grounded && up) { pState.vy = flyOn ? 10 : 15; pState.grounded = false } // jump / take off
+          if (pState.grounded) {
+            if (fwd) {
+              // Try straight ahead; at an edge, slide along the rim (so you find
+              // the bridges without precise steering). Jump or fly to leave an island.
+              const step = (small ? 8 : 9) * fwd * dt
+              for (const off of [0, 0.45, -0.45, 0.9, -0.9, 1.35, -1.35]) {
+                const yw = pState.yaw + off
+                const nx = pState.pos.x + Math.sin(yw) * step, nz = pState.pos.z + Math.cos(yw) * step
+                const gy = groundAt(nx, pState.pos.y, nz)
+                if (gy !== null && gy - pState.pos.y < 1.8) {
+                  pState.pos.set(nx, gy, nz)
+                  if (off) pState.yaw += off * dt * 3 // gently turn to follow the path
+                  break
+                }
               }
+            } else {
+              const gy = groundAt(pState.pos.x, pState.pos.y, pState.pos.z)
+              if (gy !== null) pState.pos.y = gy
+              else pState.grounded = false
             }
           } else {
-            const gy = groundAt(pState.pos.x, pState.pos.y, pState.pos.z)
-            if (gy !== null) pState.pos.y = gy
+            // in the air: steer freely towards any island
+            if (flyOn) pState.vy = up ? 10 : down ? -12 : -1.2
+            else pState.vy -= 32 * dt
+            const step = (flyOn ? 16 : 11) * fwd * dt
+            pState.pos.x += Math.sin(pState.yaw) * step
+            pState.pos.z += Math.cos(pState.yaw) * step
+            const ny = Math.min(70, pState.pos.y + pState.vy * dt)
+            if (pState.vy <= 0) {
+              const gy = groundAt(pState.pos.x, pState.pos.y, pState.pos.z, 0.6 + (pState.pos.y - ny) + 0.4, 0.6)
+              if (gy !== null && ny <= gy) { pState.pos.y = gy; pState.vy = 0; pState.grounded = true }
+              else pState.pos.y = ny
+            } else pState.pos.y = ny
+            if (Math.hypot(pState.pos.x, pState.pos.z) > 200) pState.pos.multiplyScalar(0.99)
+            if (pState.pos.y < OY + 3) {
+              // splash! back to the nearest island
+              let best = 0, bd = Infinity
+              islands.forEach((s, i) => { const d2 = Math.hypot(s.group.position.x - pState.pos.x, s.group.position.z - pState.pos.z); if (d2 < bd) { bd = d2; best = i } })
+              placeOn(best)
+              say('Splash! 🌊 Back on dry land. Try flying (F) next time!', player.root)
+            }
           }
-          player.anim = fwd || turn ? 'walk' : 'cross'
+          player.anim = !pState.grounded ? (flyOn ? 'fly' : 'jump') : fwd || turn ? 'walk' : 'cross'
           player.root.position.copy(pState.pos)
           player.root.rotation.y = pState.yaw
+          player.root.rotation.x = !pState.grounded && flyOn && fwd > 0 ? 0.7 : 0
           animateCrew(player, t, 0, false)
           const want = v2.set(-Math.sin(pState.yaw), 0, -Math.cos(pState.yaw)).multiplyScalar(small ? 15 : 13).add(pState.pos)
           want.y += small ? 8 : 6.5
@@ -862,15 +1114,37 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           lookAtP.lerp(v.copy(pState.pos).setY(pState.pos.y + 2.5), k)
           camera.lookAt(lookAtP)
           let best = -1, bd = Infinity
-          islands.forEach((s, i) => {
+          if (pState.grounded) islands.forEach((s, i) => {
             const d2 = Math.hypot(s.group.position.x - pState.pos.x, s.group.position.z - pState.pos.z)
             if (d2 < radiusOf(i) + 1.5 && d2 < bd) { bd = d2; best = i }
           })
           if (best !== nearIdx) reportNear(best)
+        } else if (mode === 'sail') {
+          const want = v2.set(-Math.sin(sState.hd), 0, -Math.cos(sState.hd)).multiplyScalar(small ? 34 : 30).add(ship.position)
+          want.y += small ? 16 : 13
+          const k = 1 - Math.exp(-dt * 3)
+          camera.position.lerp(want, k)
+          lookAtP.lerp(v.copy(ship.position).setY(ship.position.y + 6), k)
+          camera.lookAt(lookAtP)
         } else {
           controls.update()
         }
         renderer.render(scene, camera)
+
+        // speech bubble above whoever is talking
+        {
+          const el = bubbleRef.current
+          if (el) {
+            if (bubbleObj && t < bubbleUntil) {
+              v.setFromMatrixPosition(bubbleObj.matrixWorld)
+              v.y += bubbleObj === player.root ? 4.6 : bubbleObj === skipper.root ? 4 : 5
+              v.project(camera)
+              const on = v.z < 1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05
+              el.style.transform = `translate3d(${(((v.x + 1) / 2) * w).toFixed(1)}px, ${(((1 - v.y) / 2) * h).toFixed(1)}px, 0) translate(-50%, -100%)`
+              el.style.opacity = on ? String(Math.min(1, (bubbleUntil - t) * 2)) : '0'
+            } else el.style.opacity = '0'
+          }
+        }
 
         // labels follow their islands
         islands.forEach((s, i) => {
@@ -907,7 +1181,7 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         })
         walkGroup.traverse((o) => (o as T.Mesh).geometry?.dispose?.())
         walkMat.dispose(); flagTex.dispose()
-        sailTex.dispose(); stripeTex.dispose(); envTex.dispose(); pmrem.dispose(); glowTex.dispose()
+        sailTex.dispose(); stripeTex.dispose(); rayTex.dispose(); envTex.dispose(); pmrem.dispose(); glowTex.dispose()
         renderer.dispose()
         renderer.domElement.remove()
       }
@@ -920,19 +1194,22 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deptKey])
 
-  // Walk mode keys: arrows / WASD to move, Enter to open the island, Esc to stop.
+  // Keys: arrows / WASD to move (or steer the ship), Space to jump / fly up,
+  // Shift or C to fly down, F to switch flying on/off, Enter opens the island,
+  // Esc goes back to looking around.
   useEffect(() => {
-    if (!walking) return
-    const map: Record<string, string> = { ArrowUp: 'f', w: 'f', W: 'f', ArrowDown: 'b', s: 'b', S: 'b', ArrowLeft: 'l', a: 'l', A: 'l', ArrowRight: 'r', d: 'r', D: 'r' }
+    if (mode === 'look') return
+    const map: Record<string, string> = { ArrowUp: 'f', w: 'f', W: 'f', ArrowDown: 'b', s: 'b', S: 'b', ArrowLeft: 'l', a: 'l', A: 'l', ArrowRight: 'r', d: 'r', D: 'r', ' ': 'u', Shift: 'dn', c: 'dn', C: 'dn' }
     const keys = keysRef.current
     const kd = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
       if (map[e.key]) { keys.add(map[e.key]); e.preventDefault() }
+      else if ((e.key === 'f' || e.key === 'F') && modeRef.current === 'walk') { e.preventDefault(); if (!e.repeat) toggleFly() }
       else if (e.key === 'Enter' || e.key === 'e' || e.key === 'E') {
         const i = nearRef.current
         if (i !== null && depts[i]) { e.preventDefault(); router.push(depts[i].href) }
-      } else if (e.key === 'Escape') toggleWalk(false)
+      } else if (e.key === 'Escape') setMode('look')
     }
     const ku = (e: KeyboardEvent) => { if (map[e.key]) keys.delete(map[e.key]) }
     const blur = () => keys.clear()
@@ -946,13 +1223,13 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       keys.clear()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [walking])
+  }, [mode])
 
-  const pad = (k: string, sym: string, label: string) => (
+  const pad = (k: string, sym: string, label: string, cls = `pad-${k}`) => (
     <button
       key={k}
       type="button"
-      className={`pad-${k}`}
+      className={cls}
       aria-label={label}
       onPointerDown={(e) => { e.preventDefault(); keysRef.current.add(k) }}
       onPointerUp={() => keysRef.current.delete(k)}
@@ -986,26 +1263,47 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           </Link>
         ))}
       </div>
+      <div ref={bubbleRef} className="world-bubble" aria-live="polite" />
       {!failed && (
-        <button type="button" className={`world-walk${walking ? ' on' : ''}`} onClick={(e) => { e.currentTarget.blur(); toggleWalk(!walking) }}>
-          {walking ? '✕ Stop walking' : '🚶 Walk around'}
-        </button>
+        <div className="world-modes">
+          <button type="button" className={`world-walk${walking ? ' on' : ''}`} onClick={(e) => { e.currentTarget.blur(); toggleWalk(!walking) }}>
+            {walking ? '✕ Stop walking' : '🚶 Walk'}
+          </button>
+          <button type="button" className={`world-walk${sailing ? ' on' : ''}`} onClick={(e) => { e.currentTarget.blur(); setMode(sailing ? 'look' : 'sail') }}>
+            {sailing ? '✕ Stop sailing' : '⛵ Sail'}
+          </button>
+        </div>
       )}
       {walking && nearDept && (
         <Link href={nearDept.href} className="world-enter" style={{ ['--c' as string]: nearDept.color }}>
           Enter {nearDept.emoji} {nearDept.name} <kbd>↵</kbd>
         </Link>
       )}
-      {walking && (
-        <div className="world-pad" aria-label="Walk controls">
-          {pad('f', '▲', 'Walk forward')}
+      {(walking || sailing) && (
+        <div className="world-pad" aria-label={walking ? 'Walk controls' : 'Ship controls'}>
+          {pad('f', '▲', walking ? 'Walk forward' : 'Faster')}
           {pad('l', '◀', 'Turn left')}
           {pad('r', '▶', 'Turn right')}
-          {pad('b', '▼', 'Walk back')}
+          {pad('b', '▼', walking ? 'Walk back' : 'Slower')}
+        </div>
+      )}
+      {walking && (
+        <div className="world-act" aria-label="Jump and fly">
+          {pad('u', flying ? '⤒' : '⤴', flying ? 'Fly up' : 'Jump', 'act-u')}
+          {flying && pad('dn', '⤓', 'Fly down', 'act-dn')}
+          <button type="button" className={`act-fly${flying ? ' on' : ''}`} aria-pressed={flying} onClick={(e) => { e.currentTarget.blur(); toggleFly() }}>
+            {flying ? '🪂 Land' : '🕊️ Fly'}
+          </button>
         </div>
       )}
       <p className="world-hint">
-        {walking ? '⌨️ Arrows / WASD to walk · Enter opens the island · Esc to stop' : '🖱️ Drag to look around · click an island to open it'}
+        {walking
+          ? flying
+            ? '⌨️ Arrows to fly · Space up · Shift down · F to stop flying · Esc to stop'
+            : '⌨️ Arrows / WASD to walk · Space to jump · F to fly · Enter opens the island'
+          : sailing
+            ? '⌨️ ↑ faster · ↓ slower · ← → steer the ship · Esc to stop'
+            : '🖱️ Drag to look around · click an island to open it · click a crew member to say hi'}
       </p>
     </section>
   )

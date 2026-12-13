@@ -50,7 +50,7 @@ export default function Login() {
       })
       const out = await res.json().catch(() => ({}))
       if (res.ok && out.ok) {
-        window.location.href = out.mustChange ? '/account' : '/'
+        window.location.href = out.mustChange ? '/account' : '/admin'
         return
       }
       setError(MESSAGES[out.reason] ?? 'Something went wrong. Try again.')
@@ -86,8 +86,8 @@ export default function Login() {
           </>
         ) : (
           <>
-            <h1 className="ph" style={{ fontSize: 18 }}>Log in</h1>
-            <p className="cap" style={{ margin: '4px 0 16px' }}>Use the email and password your admin gave you.</p>
+            <h1 className="ph" style={{ fontSize: 18 }}>Admin login</h1>
+            <p className="cap" style={{ margin: '4px 0 16px' }}>The rest of the app is open to view. Log in with your email and password to manage people and approve robot actions.</p>
           </>
         )}
 
@@ -104,6 +104,7 @@ export default function Login() {
           disabled={busy || !email || !password || (needsSetup ? !passcode || !name : false)}>
           {busy ? 'Checking…' : needsSetup ? 'Create admin & log in' : 'Log in'}
         </button>
+        <p className="cap" style={{ marginTop: 14, textAlign: 'center' }}><a href="/">← Back to the Dashboard</a></p>
       </form>
     </div>
   )

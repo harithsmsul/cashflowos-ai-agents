@@ -4,6 +4,8 @@ import Nav from './_components/Nav'
 import BottomNav from './_components/BottomNav'
 import ConnStatus from './_components/ConnStatus'
 import { getPendingCount } from '@/lib/records'
+import { getCurrentUser } from '@/lib/auth'
+import AskBot from './_components/AskBot'
 
 export const metadata: Metadata = {
   title: 'One Piece Smart Money',
@@ -21,8 +23,9 @@ export const viewport: Viewport = {
 }
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  // Open, view-only app: no login, no admin side.
-  const pending = await getPendingCount()
+  // Open, view-only app. Only the Admin section needs an email login.
+  const [pending, me] = await Promise.all([getPendingCount(), getCurrentUser().catch(() => null)])
+  const isAdmin = me?.role === 'admin'
   return (
     <html lang="en" style={{ colorScheme: 'dark' }}>
       <body>
@@ -30,13 +33,15 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           {/* Desktop sidebar — hidden on phones (BottomNav takes over ≤768px). */}
           <aside className="side">
             <div className="brand"><img className="logo" src="/icons/emblem.svg" alt="" aria-hidden="true" /> One Piece Smart Money</div>
-            <Nav pendingCount={pending} />
+            <Nav pendingCount={pending} isAdmin={isAdmin} userName={me?.name} loggedIn={Boolean(me)} />
             <p className="hint">One <code>records</code> table behind every tab. Your robots live in <code>agents/</code>.</p>
           </aside>
           <main className="main"><ConnStatus />{children}</main>
         </div>
         {/* Phone bottom bar — hidden on desktop. */}
-        <BottomNav />
+        <BottomNav isAdmin={isAdmin} loggedIn={Boolean(me)} />
+        {/* Pirate robot helper: ask anything about the dashboard. */}
+        <AskBot />
       </body>
     </html>
   )

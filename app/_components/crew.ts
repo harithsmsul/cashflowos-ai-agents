@@ -6,7 +6,7 @@ import type * as T from 'three'
 
 type Hat = 'tricorne' | 'bicorne' | 'bandana' | 'cap' | 'cap-back' | 'beanie' | 'captain'
 type Prop = 'coin' | 'ledger' | 'spyglass' | 'camera' | 'clipboard' | 'bell' | 'keys' | 'none'
-type Anim = 'cross' | 'walk' | 'wave' | 'write' | 'lookout' | 'film' | 'ring' | 'jingle' | 'salute' | 'hover'
+type Anim = 'cross' | 'walk' | 'wave' | 'write' | 'lookout' | 'film' | 'ring' | 'jingle' | 'salute' | 'hover' | 'fly' | 'jump' | 'cheer'
 
 type CrewDef = {
   role: string
@@ -317,6 +317,22 @@ export function animateCrew(c: CrewMember, t: number, i: number, alert: boolean)
       c.armR.rotation.z = 2.5
       c.armL.rotation.x = -0.5
       c.body.position.y = 0
+      break
+    case 'fly': // arms stretched up and forward, like flying
+      c.armL.rotation.set(-2.9, 0, -0.2)
+      c.armR.rotation.set(-2.9, 0, 0.2)
+      c.body.position.y = 0
+      c.head.rotation.set(0, 0, 0)
+      break
+    case 'jump': // arms flung up
+      c.armL.rotation.set(0, 0, -2.4)
+      c.armR.rotation.set(0, 0, 2.4)
+      c.body.position.y = 0
+      break
+    case 'cheer': // both arms waving above the head
+      c.armL.rotation.z = -2.5 - Math.sin(p * 10) * 0.35
+      c.armR.rotation.z = 2.5 + Math.sin(p * 10) * 0.35
+      c.body.position.y = Math.abs(Math.sin(p * 10)) * 0.18
       break
     case 'hover':
       c.body.position.y = 0.35 + Math.sin(p * 2.4) * 0.25
