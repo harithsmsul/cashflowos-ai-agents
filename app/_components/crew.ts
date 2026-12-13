@@ -4,9 +4,9 @@ import type * as T from 'three'
 // department island. Each is built from simple shapes, holds a prop that fits
 // its job, and has its own little idle animation.
 
-type Hat = 'tricorne' | 'bicorne' | 'bandana' | 'cap' | 'cap-back' | 'beanie'
+type Hat = 'tricorne' | 'bicorne' | 'bandana' | 'cap' | 'cap-back' | 'beanie' | 'captain'
 type Prop = 'coin' | 'ledger' | 'spyglass' | 'camera' | 'clipboard' | 'bell' | 'keys' | 'none'
-type Anim = 'wave' | 'write' | 'lookout' | 'film' | 'ring' | 'jingle' | 'salute' | 'hover'
+type Anim = 'cross' | 'walk' | 'wave' | 'write' | 'lookout' | 'film' | 'ring' | 'jingle' | 'salute' | 'hover'
 
 type CrewDef = {
   role: string
@@ -34,6 +34,9 @@ export const CREW: Record<string, CrewDef> = {
   approvals: { role: 'Bell-ringer', skin: '#F3D2B5', shirt: '#F0855F', pants: '#2B2F3A', hat: 'cap', hatColor: '#8E2F3A', hair: '#3A2A1E', prop: 'bell', anim: 'ring' },
   employees: { role: 'Helper bot', skin: '#E9ECF2', shirt: '#2DD4BF', pants: '#2DD4BF', hat: 'cap', hatColor: '#2DD4BF', prop: 'none', anim: 'hover', bot: true },
   vault: { role: 'Vault keeper', skin: '#6B4430', shirt: '#94A3B8', pants: '#2B2F3A', hat: 'beanie', hatColor: '#3A3F48', beard: '#1E1A18', prop: 'keys', anim: 'jingle' },
+  // The player / ship skipper: wide navy captain hat with a gold coin badge,
+  // open teal jacket over a white tee, rolled dark trousers. Arms crossed.
+  skipper: { role: 'Skipper', skin: '#E2AE86', shirt: '#F4F1EA', coat: '#14786E', pants: '#2B2F3A', hat: 'captain', hatColor: '#1D4E89', hair: '#1B1E26', prop: 'none', anim: 'cross' },
   admin: { role: 'Admiral', skin: '#E0AC85', shirt: '#F4F1EA', coat: '#F4F1EA', pants: '#1F3A5F', hat: 'bicorne', hatColor: '#1F3A5F', trim: '#F5B83D', beard: '#B9B4AA', prop: 'spyglass', anim: 'salute' },
 }
 
@@ -157,6 +160,13 @@ export function makeCrew(THREE: typeof import('three'), key: string, shadows: bo
       add(head, new THREE.BoxGeometry(0.42, 0.05, 0.3), hatM, 0, 0.33, d.hat === 'cap' ? 0.42 : -0.42)
       break
     }
+    case 'captain': {
+      add(head, new THREE.CylinderGeometry(0.78, 0.8, 0.05, 20), hatM, 0, 0.3, 0) // wide brim
+      add(head, new THREE.SphereGeometry(0.4, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), hatM, 0, 0.3, 0).scale.y = 0.9
+      add(head, new THREE.CylinderGeometry(0.405, 0.405, 0.1, 18), gold, 0, 0.37, 0) // gold band
+      add(head, new THREE.CylinderGeometry(0.09, 0.09, 0.03, 12), gold, 0, 0.5, 0.36).rotation.x = Math.PI / 2 // coin badge
+      break
+    }
     case 'beanie': {
       add(head, new THREE.SphereGeometry(0.39, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), hatM, 0, 0.3, 0)
       add(head, new THREE.SphereGeometry(0.11, 8, 6), std('#F4F1EA'), 0, 0.72, 0)
@@ -256,6 +266,17 @@ export function animateCrew(c: CrewMember, t: number, i: number, alert: boolean)
   c.armL.rotation.set(0, 0, 0.08)
   c.armR.rotation.set(0, 0, -0.08)
   switch (c.anim) {
+    case 'cross':
+      c.armL.rotation.set(-1.35, 0, -0.75)
+      c.armR.rotation.set(-1.25, 0, 0.75)
+      c.head.rotation.y = Math.sin(p * 0.5) * 0.3
+      break
+    case 'walk':
+      c.body.position.y = Math.abs(Math.sin(p * 9)) * 0.12
+      c.armL.rotation.x = Math.sin(p * 9) * 0.7
+      c.armR.rotation.x = -Math.sin(p * 9) * 0.7
+      c.head.rotation.y = 0
+      break
     case 'wave':
       c.armR.rotation.z = 2.6 + Math.sin(p * 6) * 0.35
       c.armL.rotation.z = 0.1

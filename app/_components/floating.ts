@@ -127,7 +127,7 @@ export function floatBase(
   tex: Tex,
   R: number,
   seed: number,
-  opts: { shadows: boolean; tufts: number; trees: number; waterfall: boolean },
+  opts: { shadows: boolean; tufts: number; trees: number; waterfall: boolean; fallLen?: number },
 ) {
   const r = rng(seed * 97 + 13)
   const g = new THREE.Group()
@@ -212,7 +212,7 @@ export function floatBase(
   let fall: T.Mesh | undefined
   if (opts.waterfall) {
     const a = r() * Math.PI * 2
-    const len = 30
+    const len = opts.fallLen ?? 30
     fall = new THREE.Mesh(
       new THREE.PlaneGeometry(1.8, len, 1, 1),
       new THREE.MeshBasicMaterial({ map: tex.water, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true }),

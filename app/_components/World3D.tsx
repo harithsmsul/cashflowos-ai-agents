@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import type * as T from 'three'
 
-// A live 3D world for the Dashboard: a daytime sea with one island per
+// A live 3D world for the Dashboard: floating islands above a wavy sea, one per
 // department (each with its own landmark + live number), an original sailing
 // ship circling between them, drifting clouds and far-off mountains.
 // Drag to look around (desktop); tap/click an island or its label to open it.
@@ -25,6 +25,16 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
   const labelRefs = useRef<(HTMLAnchorElement | null)[]>([])
   const router = useRouter()
   const [failed, setFailed] = useState(false)
+  const [walking, setWalking] = useState(false)
+  const [near, setNear] = useState<number | null>(null)
+  const walkRef = useRef(false)
+  const nearRef = useRef<number | null>(null)
+  const keysRef = useRef<Set<string>>(new Set())
+  const toggleWalk = (on: boolean) => {
+    walkRef.current = on
+    setWalking(on)
+    if (!on) { nearRef.current = null; setNear(null); keysRef.current.clear() }
+  }
   const deptKey = depts.map((d) => d.key).join(',')
 
   useEffect(() => {
@@ -62,9 +72,9 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       mount.appendChild(renderer.domElement)
 
       const scene = new THREE.Scene()
-      scene.fog = new THREE.Fog('#DCEEFF', 160, 420)
+      scene.fog = new THREE.Fog('#DCEEFF', 230, 560)
       const camera = new THREE.PerspectiveCamera(small ? 55 : 42, 1, 0.5, 900)
-      camera.position.set(0, small ? 30 : 20, small ? 92 : 80)
+      camera.position.set(0, small ? 34 : 24, small ? 100 : 90)
 
       // ── Sky dome (gradient) ─────────────────────────────────────
       const sky = new THREE.Mesh(
@@ -115,7 +125,40 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
 
       // ── Textures for the floating islands ──────────────────────
       const tex = makeTextures(THREE)
-      const wave = (_x: number, _z: number, _t: number) => 0
+      // ── Wavy 3D ocean far below the islands ─────────────────────
+      const OY = -40
+      const seg = small ? 80 : 150
+      const oceanGeo = new THREE.PlaneGeometry(560, 560, seg, seg)
+      oceanGeo.rotateX(-Math.PI / 2)
+      const oceanPos = oceanGeo.attributes.position as T.BufferAttribute
+      const oceanCol = new Float32Array(oceanPos.count * 3)
+      oceanGeo.setAttribute('color', new THREE.BufferAttribute(oceanCol, 3))
+      const ocean = new THREE.Mesh(
+        oceanGeo,
+        new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.12, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.15, envMapIntensity: 1.3, flatShading: true }),
+      )
+      ocean.position.y = OY
+      ocean.receiveShadow = !small
+      scene.add(ocean)
+      const wave = (x: number, z: number, t: number) =>
+        Math.sin(x * 0.045 + t * 0.9) * 1.9 + Math.cos(z * 0.05 + t * 0.75) * 1.6 +
+        Math.sin((x * 0.7 + z) * 0.11 + t * 1.6) * 0.7 + Math.cos((x - z * 0.6) * 0.19 + t * 2.2) * 0.3
+      const deepC = new THREE.Color('#0A4C86'), shallowC = new THREE.Color('#2AA6DB'), crestC = new THREE.Color('#EAF7FF')
+      const tmpC = new THREE.Color()
+      const updateOcean = (t: number) => {
+        for (let k = 0; k < oceanPos.count; k++) {
+          const y = wave(oceanPos.getX(k), oceanPos.getZ(k), t)
+          oceanPos.setY(k, y)
+          const h = (y + 4.5) / 9
+          tmpC.copy(deepC).lerp(shallowC, Math.min(1, h * 1.25))
+          if (h > 0.74) tmpC.lerp(crestC, Math.min(1, (h - 0.74) / 0.26) * 0.9)
+          oceanCol[k * 3] = tmpC.r; oceanCol[k * 3 + 1] = tmpC.g; oceanCol[k * 3 + 2] = tmpC.b
+        }
+        oceanPos.needsUpdate = true
+        oceanGeo.attributes.color.needsUpdate = true
+        oceanGeo.computeVertexNormals()
+      }
+      updateOcean(0)
 
       // Sun glow in the sky
       const glowTex = (() => {
@@ -151,19 +194,19 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       // ── Sea of clouds below + drifting clouds ───────────────────
       const clouds = new THREE.Group()
       const cloudMat = (o: number) => new THREE.SpriteMaterial({ map: tex.cloud, transparent: true, depthWrite: false, opacity: o, fog: true })
-      const CS = small ? 50 : 110
+      const CS = small ? 6 : 14
       for (let k = 0; k < CS; k++) {
-        const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 230
-        const sp = new THREE.Sprite(cloudMat(0.95))
-        sp.position.set(Math.cos(a) * r, -36 + Math.random() * 6, Math.sin(a) * r)
-        sp.scale.setScalar(30 + Math.random() * 28)
+        const a = Math.random() * Math.PI * 2, r = 150 + Math.random() * 120
+        const sp = new THREE.Sprite(cloudMat(0.45))
+        sp.position.set(Math.cos(a) * r, OY + 10 + Math.random() * 14, Math.sin(a) * r)
+        sp.scale.setScalar(26 + Math.random() * 24)
         scene.add(sp)
       }
-      for (let k = 0; k < (small ? 10 : 22); k++) {
+      for (let k = 0; k < (small ? 6 : 12); k++) {
         // keep drifting clouds out beyond the ring so they never hide an island
-        const a = Math.random() * Math.PI * 2, r = 95 + Math.random() * 110
+        const a = Math.random() * Math.PI * 2, r = 130 + Math.random() * 90
         const sp = new THREE.Sprite(cloudMat(0.8))
-        sp.position.set(Math.cos(a) * r, -4 + Math.random() * 34, Math.sin(a) * r)
+        sp.position.set(Math.cos(a) * r, 10 + Math.random() * 30, Math.sin(a) * r)
         sp.scale.setScalar(18 + Math.random() * 26)
         clouds.add(sp)
       }
@@ -172,19 +215,21 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       for (let k = 0; k < 9; k++) {
         const a = (k / 9) * Math.PI * 2 + 0.4
         const r = 150 + (k % 3) * 35
-        const far = floatBase(THREE, tex, 6 + (k % 4) * 3, 200 + k, { shadows: false, tufts: 0, trees: 2 + (k % 2), waterfall: k % 3 === 0 })
-        far.g.position.set(Math.cos(a) * r, 4 + ((k * 13) % 26), Math.sin(a) * r)
+        const fy = 4 + ((k * 13) % 26)
+        const far = floatBase(THREE, tex, 6 + (k % 4) * 3, 200 + k, { shadows: false, tufts: 0, trees: 2 + (k % 2), waterfall: k % 3 === 0, fallLen: fy + 0.4 - OY })
+        far.g.position.set(Math.cos(a) * r, fy, Math.sin(a) * r)
         scene.add(far.g)
       }
 
       // ── Islands, one per department ─────────────────────────────
       const n = depts.length
       const updates: ((t: number, dt: number) => void)[] = []
-      const H = [0, 3.5, -1.5, 4.5, 1, -2.5, 3, -1, 5, 1.5]
+      // big height differences: the ring rises and falls like a spiral stair
+      const H = depts.map((_, i) => Math.round(Math.sin((i / n) * Math.PI * 2 + 0.6) * 130) / 10)
       const falls: T.Mesh[] = []
       const islandsGroup = new THREE.Group()
       scene.add(islandsGroup)
-      const islands: { crew?: import('./crew').CrewMember; crewBase?: T.Vector3; group: T.Group; anchor: T.Vector3; spin?: T.Object3D; flag: T.Mesh; pulse?: T.Mesh; beam?: T.Object3D; bob?: T.Object3D; swing?: T.Object3D }[] = []
+      const islands: { ground?: number; crew?: import('./crew').CrewMember; crewBase?: T.Vector3; group: T.Group; anchor: T.Vector3; spin?: T.Object3D; flag: T.Mesh; pulse?: T.Mesh; beam?: T.Object3D; bob?: T.Object3D; swing?: T.Object3D }[] = []
       const sand = std('#E8D39C')
       const grass = std('#4DAA5A')
       const grass2 = std('#3E9150')
@@ -337,7 +382,7 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
 
       depts.forEach((d, i) => {
         const a = (i / n) * Math.PI * 2 - Math.PI / 2
-        const r = 36 + (i % 2 ? 6 : 0)
+        const r = 44 + (i % 2 ? 5 : 0)
         const group = new THREE.Group()
         group.position.set(Math.cos(a) * r, H[i % H.length], Math.sin(a) * r)
         group.rotation.y = -a + Math.PI / 2 // landmark faces the middle of the sea
@@ -347,7 +392,7 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         if (!grand?.replaceBase) {
           const big = grand ? 1.35 : 1
           const R = 7.2 * big
-          const fb = floatBase(THREE, tex, R, i + 1, { shadows: !small, tufts: small ? 60 : 180, trees: grand ? 3 : 2, waterfall: i % 2 === 0 })
+          const fb = floatBase(THREE, tex, R, i + 1, { shadows: !small, tufts: small ? 60 : 180, trees: grand ? 3 : 2, waterfall: i % 2 === 0, fallLen: group.position.y + 0.4 - OY })
           group.add(fb.g)
           if (fb.fall) falls.push(fb.fall)
           if (!grand) {
@@ -381,7 +426,7 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           crew.root.scale.setScalar(small ? 1.9 : 1.6)
           islandsGroup.add(crew.root)
         }
-        islands.push({ group, anchor: new THREE.Vector3(group.position.x, labelY, group.position.z), flag, ...lm, crew: crew ?? undefined, crewBase })
+        islands.push({ ground: grand?.replaceBase ? (d.key === 'customer' ? 2.2 : 0.4) : 0.6, group, anchor: new THREE.Vector3(group.position.x, labelY, group.position.z), flag, ...lm, crew: crew ?? undefined, crewBase })
       })
 
       // ── Rope bridges linking neighbouring islands ────────────────
@@ -389,6 +434,23 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       const postMat = std('#5A3A22')
       const ropeMat = new THREE.LineBasicMaterial({ color: '#C9A36B' })
       const radiusOf = (k: number) => (depts[k].key === 'customer' ? 7.2 : ['admin', 'content', 'cash_in', 'vault', 'approvals'].includes(depts[k].key) ? 9.0 : depts[k].key === 'employees' ? 3.4 : 6.8)
+      const walkGroup = new THREE.Group() // never rendered: the ground the player walks on
+      const walkMat = new THREE.MeshBasicMaterial()
+      islands.forEach((s, k) => {
+        const disc = new THREE.Mesh(new THREE.CylinderGeometry(radiusOf(k) + 0.2, radiusOf(k) + 0.2, 0.2, 24), walkMat)
+        disc.position.copy(s.group.position).setY(s.group.position.y + (s.ground ?? 0.6) - 0.1)
+        walkGroup.add(disc)
+      })
+      islandsGroup.updateMatrixWorld(true)
+      const splashes: T.Sprite[] = []
+      falls.forEach((f) => {
+        const fp = f.getWorldPosition(new THREE.Vector3())
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.cloud, transparent: true, depthWrite: false, opacity: 0.85 }))
+        sp.position.set(fp.x, OY + 2.5, fp.z)
+        sp.scale.setScalar(9)
+        scene.add(sp)
+        splashes.push(sp)
+      })
       for (let k = 0; k < n; k++) {
         const A = islands[k].group.position, B = islands[(k + 1) % n].group.position
         const dir = B.clone().sub(A).setY(0).normalize()
@@ -409,6 +471,10 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           pl.rotation.y = yaw + Math.PI / 2
           pl.rotation.z = Math.cos(u * Math.PI) * 0.12 * (dir.x >= 0 ? 1 : -1) * 0
           bridge.add(pl)
+          const wb = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.2, (len / planks) * 1.7), walkMat)
+          wb.position.set(pt.x, pt.y - 0.04, pt.z)
+          wb.rotation.y = yaw
+          walkGroup.add(wb)
           left.push(pt.clone().addScaledVector(side, 1.05).setY(pt.y + 1.0))
           right.push(pt.clone().addScaledVector(side, -1.05).setY(pt.y + 1.0))
           if (j === 0 || j === planks || j % 4 === 0) {
@@ -424,6 +490,48 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       }
 
       // ── The ship (original design) ──────────────────────────────
+      // Original crew emblem: rope ring, teal badge, crossed bones and a
+      // friendly skull wearing a navy captain hat with a gold coin badge.
+      const drawLogo = (x: CanvasRenderingContext2D, cx: number, cy: number, s: number) => {
+        x.save(); x.translate(cx, cy); x.scale(s, s)
+        x.beginPath(); x.arc(0, 0, 92, 0, Math.PI * 2); x.fillStyle = '#7A4E2A'; x.fill()
+        x.setLineDash([10, 7]); x.lineWidth = 5; x.strokeStyle = '#C79B67'; x.beginPath(); x.arc(0, 0, 86, 0, Math.PI * 2); x.stroke(); x.setLineDash([])
+        x.beginPath(); x.arc(0, 0, 78, 0, Math.PI * 2); x.fillStyle = '#167F86'; x.fill()
+        // crossed bones
+        x.lineCap = 'round'; x.strokeStyle = '#F7F1E3'; x.lineWidth = 15
+        for (const sg of [1, -1]) {
+          x.beginPath(); x.moveTo(-58 * sg, -46); x.lineTo(58 * sg, 50); x.stroke()
+          for (const [bx, by] of [[-58 * sg, -46], [58 * sg, 50]]) {
+            x.fillStyle = '#F7F1E3'; x.beginPath(); x.arc(bx - 6, by + 2 * sg, 9, 0, 7); x.arc(bx + 4, by - 6, 9, 0, 7); x.fill()
+          }
+        }
+        // skull
+        x.fillStyle = '#FBF7EE'; x.beginPath(); x.ellipse(0, 4, 38, 36, 0, 0, Math.PI * 2); x.fill()
+        x.fillRect(-22, 28, 44, 24); x.strokeStyle = '#6B5E4E'; x.lineWidth = 2
+        for (let k = -2; k <= 2; k++) { x.beginPath(); x.moveTo(k * 8.5, 34); x.lineTo(k * 8.5, 50); x.stroke() }
+        x.fillStyle = '#20232B'
+        x.beginPath(); x.ellipse(-14, 8, 10, 12, 0, 0, Math.PI * 2); x.fill()
+        x.beginPath(); x.ellipse(14, 8, 10, 12, 0, 0, Math.PI * 2); x.fill()
+        x.beginPath(); x.moveTo(0, 18); x.lineTo(-5, 27); x.lineTo(5, 27); x.closePath(); x.fill()
+        x.fillStyle = '#FFFFFF'
+        for (const ex of [-11, 17]) { x.beginPath(); x.arc(ex, 4, 3, 0, 7); x.fill() }
+        // navy captain hat with gold band + coin
+        x.fillStyle = '#1D4E89'; x.beginPath(); x.ellipse(0, -26, 58, 11, 0, 0, Math.PI * 2); x.fill()
+        x.beginPath(); x.moveTo(-34, -28); x.quadraticCurveTo(-30, -66, 0, -66); x.quadraticCurveTo(30, -66, 34, -28); x.closePath(); x.fill()
+        x.fillStyle = '#F5B83D'; x.fillRect(-34, -38, 68, 9)
+        x.beginPath(); x.arc(0, -50, 11, 0, 7); x.fill(); x.strokeStyle = '#B9822A'; x.lineWidth = 2.5; x.stroke()
+        x.fillStyle = '#7A4E12'; x.font = 'bold 10px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('RM', 0, -49.5)
+        x.restore()
+      }
+      const flagTex = (() => {
+        const c = document.createElement('canvas')
+        c.width = 256; c.height = 180
+        const x = c.getContext('2d')!
+        x.fillStyle = '#15181F'; x.fillRect(0, 0, 256, 180)
+        drawLogo(x, 128, 90, 0.85)
+        const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace
+        return t
+      })()
       const sailTex = (() => {
         const c = document.createElement('canvas')
         c.width = 256; c.height = 256
@@ -431,11 +539,9 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         x.fillStyle = '#F3E6C8'; x.fillRect(0, 0, 256, 256)
         x.strokeStyle = 'rgba(150,120,80,.25)'; x.lineWidth = 2
         for (let k = 1; k < 6; k++) { x.beginPath(); x.moveTo(k * 43, 0); x.lineTo(k * 43, 256); x.stroke() }
-        x.beginPath(); x.arc(128, 112, 58, 0, Math.PI * 2); x.fillStyle = '#F5B83D'; x.fill()
-        x.lineWidth = 8; x.strokeStyle = '#B9822A'; x.stroke()
-        x.fillStyle = '#7A4E12'; x.font = 'bold 50px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'
-        x.fillText('RM', 128, 114)
-        x.fillStyle = '#8E2F3A'; x.font = 'bold 26px system-ui, sans-serif'; x.fillText('CASHFLOW', 128, 210)
+        drawLogo(x, 128, 112, 1)
+        x.fillStyle = '#8E2F3A'; x.font = 'bold 26px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'
+        x.fillText('CASHFLOW', 128, 228)
         const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace
         return t
       })()
@@ -490,7 +596,18 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       ship.add(lowSail)
       const pennant = mesh(new THREE.PlaneGeometry(1.4, 0.8, 6, 1), new THREE.MeshStandardMaterial({ color: '#2DD4BF', side: THREE.DoubleSide }), -0.3, 11.3, 0)
       ship.add(pennant)
-      ship.scale.setScalar(small ? 1.15 : 1.0)
+      const shipFlag = mesh(new THREE.PlaneGeometry(2.4, 1.7, 8, 1), new THREE.MeshStandardMaterial({ map: flagTex, side: THREE.DoubleSide, roughness: 0.85 }), -0.9, 12.4, 0)
+      shipFlag.rotation.y = Math.PI / 2
+      ship.add(shipFlag)
+      ship.add(mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.4, 5), wood, 0.4, 12.0, 0))
+      const flagBase0 = Float32Array.from((shipFlag.geometry.attributes.position as T.BufferAttribute).array)
+      // The skipper stands on deck with arms crossed (he hops off when you walk)
+      const skipper = makeCrew(THREE, 'skipper', !small)!
+      skipper.root.position.set(2.6, 1.55, 0)
+      skipper.root.rotation.y = Math.PI / 2
+      skipper.root.scale.setScalar(0.85)
+      ship.add(skipper.root)
+      ship.scale.setScalar(small ? 1.9 : 1.7)
       scene.add(ship)
 
       // Bow spray particles
@@ -502,14 +619,37 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       const spray = new THREE.Points(sprayGeo, new THREE.PointsMaterial({ color: '#FFFFFF', size: 0.35, transparent: true, opacity: 0.85 }))
       scene.add(spray)
 
+      // ── Walk mode: the skipper walks the islands and bridges ──────
+      const player = makeCrew(THREE, 'skipper', !small)!
+      player.root.scale.setScalar(1.5)
+      player.root.visible = false
+      scene.add(player.root)
+      const pState = { placed: false, yaw: 0, pos: new THREE.Vector3() }
+      const downV = new THREE.Vector3(0, -1, 0)
+      const groundRay = new THREE.Raycaster()
+      groundRay.far = 9
+      const rayFrom = new THREE.Vector3()
+      const groundAt = (x: number, y: number, z: number) => {
+        groundRay.set(rayFrom.set(x, y + 3, z), downV)
+        const hit = groundRay.intersectObject(walkGroup, true)[0]
+        return hit ? hit.point.y : null
+      }
+      let wasWalking = false
+      const savedCam = new THREE.Vector3()
+      const lookAtP = new THREE.Vector3()
+      const v2 = new THREE.Vector3()
+      let nearIdx = -1
+      if (process.env.NODE_ENV !== 'production') (window as unknown as { __cfoWalk?: unknown }).__cfoWalk = { pState, islands: islands.map((s) => s.group.position) }
+      const reportNear = (i: number) => { nearIdx = i; nearRef.current = i < 0 ? null : i; setNear(i < 0 ? null : i) }
+
       // ── Controls ────────────────────────────────────────────────
       const controls = new OrbitControls(camera, renderer.domElement)
-      controls.target.set(0, 3, 0)
+      controls.target.set(0, 1, 0)
       controls.enableDamping = true
       controls.enablePan = false
       controls.enableZoom = false // keep the page's own scrolling
       controls.minPolarAngle = 0.55
-      controls.maxPolarAngle = 1.32
+      controls.maxPolarAngle = 1.42
       controls.autoRotate = !still
       controls.autoRotateSpeed = 0.35
       if (coarse) {
@@ -557,7 +697,7 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         const halfH = Math.atan(Math.tan(halfV) * camera.aspect)
         const tall = camera.aspect < 1
         // Tall (phone) screens look down from higher up so the ring fills the frame.
-        const dist = tall ? Math.min(180, 57 / Math.tan(halfH)) : Math.min(150, Math.max(70, 54 / Math.tan(halfH), 40 / Math.tan(halfV)))
+        const dist = tall ? Math.min(220, 68 / Math.tan(halfH)) : Math.min(190, Math.max(80, 66 / Math.tan(halfH), 54 / Math.tan(halfV)))
         const dir = camera.position.clone().sub(controls.target).normalize()
         if (tall) {
           const az = Math.atan2(dir.x, dir.z)
@@ -592,14 +732,25 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         islandsGroup.position.y = Math.sin(t * 0.6) * 0.45
         islandsGroup.rotation.z = Math.sin(t * 0.25) * 0.008
         tex.water.offset.y = -t * 0.9
+        if (!still) updateOcean(t)
+        splashes.forEach((sp, k) => { sp.scale.setScalar(8 + Math.sin(t * 3 + k) * 1.5); (sp.material as T.SpriteMaterial).opacity = 0.7 + Math.sin(t * 4 + k) * 0.15 })
+        {
+          const fp = shipFlag.geometry.attributes.position as T.BufferAttribute
+          for (let k = 0; k < fp.count; k++) { const x0 = flagBase0[k * 3]; fp.setZ(k, Math.sin(x0 * 2.5 + t * 6) * 0.15 * (x0 + 1.2)) }
+          fp.needsUpdate = true
+        }
+        animateCrew(skipper, t, 4, false)
         clouds.children.forEach((c, k) => { c.position.x += Math.sin(k) * dt * 0.6 })
 
         // ship sails a loop between the islands
         const sa = t * 0.07
-        const sr = 19
+        const sr = 24
         const sx = Math.cos(sa) * sr, sz = Math.sin(sa) * sr
-        ship.position.set(sx, 7 + Math.sin(t * 0.8) * 0.6, sz)
-        ship.rotation.set(Math.sin(t * 1.3) * 0.05, -sa - Math.PI / 2, Math.sin(t * 0.9) * 0.06)
+        const fx = -Math.sin(sa), fz = Math.cos(sa) // heading
+        const ahead = wave(sx + fx * 5, sz + fz * 5, t), behind = wave(sx - fx * 5, sz - fz * 5, t)
+        const port = wave(sx - fz * 2.5, sz + fx * 2.5, t), stbd = wave(sx + fz * 2.5, sz - fx * 2.5, t)
+        ship.position.set(sx, OY + (ahead + behind) / 2 + 0.3, sz)
+        ship.rotation.set((port - stbd) * 0.12, -sa - Math.PI / 2, Math.atan2(ahead - behind, 10))
 
         // bow spray
         const bow = new THREE.Vector3(5.2, 0.8, 0).applyMatrix4(ship.matrixWorld)
@@ -650,7 +801,75 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         spkMat.opacity = 0.65 + Math.sin(t * 7) * 0.25
         clouds.rotation.y = t * 0.01
 
-        controls.update()
+        // walk mode
+        const walking = walkRef.current
+        if (walking !== wasWalking) {
+          wasWalking = walking
+          player.root.visible = walking
+          skipper.root.visible = !walking
+          controls.enabled = !walking
+          if (walking) {
+            savedCam.copy(camera.position)
+            if (!pState.placed) {
+              const c = islands[0].group.position
+              const inward = new THREE.Vector3(-c.x, 0, -c.z).normalize()
+              pState.pos.copy(c).addScaledVector(inward, radiusOf(0) - 1.5)
+              pState.pos.y = c.y + (islands[0].ground ?? 0.6) + islandsGroup.position.y
+              const nx = islands[1 % n].group.position
+              pState.yaw = Math.atan2(nx.x - pState.pos.x, nx.z - pState.pos.z)
+              pState.placed = true
+            }
+            lookAtP.copy(pState.pos)
+          } else {
+            camera.position.copy(savedCam)
+            reportNear(-1)
+          }
+        }
+        if (walking) {
+          walkGroup.position.copy(islandsGroup.position)
+          walkGroup.rotation.copy(islandsGroup.rotation)
+          walkGroup.updateMatrixWorld(true)
+          const keys = keysRef.current
+          const turn = (keys.has('l') ? 1 : 0) - (keys.has('r') ? 1 : 0)
+          const fwd = (keys.has('f') ? 1 : 0) - (keys.has('b') ? 1 : 0)
+          pState.yaw += turn * dt * 2.4
+          if (fwd) {
+            // Try straight ahead; at an edge, slide along the rim (so you find
+            // the bridges without precise steering). No ground anywhere = stop.
+            const step = (small ? 8 : 9) * fwd * dt
+            for (const off of [0, 0.45, -0.45, 0.9, -0.9, 1.35, -1.35]) {
+              const yw = pState.yaw + off
+              const nx = pState.pos.x + Math.sin(yw) * step, nz = pState.pos.z + Math.cos(yw) * step
+              const gy = groundAt(nx, pState.pos.y, nz)
+              if (gy !== null && gy - pState.pos.y < 1.8) {
+                pState.pos.set(nx, gy, nz)
+                if (off) pState.yaw += off * dt * 3 // gently turn to follow the path
+                break
+              }
+            }
+          } else {
+            const gy = groundAt(pState.pos.x, pState.pos.y, pState.pos.z)
+            if (gy !== null) pState.pos.y = gy
+          }
+          player.anim = fwd || turn ? 'walk' : 'cross'
+          player.root.position.copy(pState.pos)
+          player.root.rotation.y = pState.yaw
+          animateCrew(player, t, 0, false)
+          const want = v2.set(-Math.sin(pState.yaw), 0, -Math.cos(pState.yaw)).multiplyScalar(small ? 15 : 13).add(pState.pos)
+          want.y += small ? 8 : 6.5
+          const k = 1 - Math.exp(-dt * 4)
+          camera.position.lerp(want, k)
+          lookAtP.lerp(v.copy(pState.pos).setY(pState.pos.y + 2.5), k)
+          camera.lookAt(lookAtP)
+          let best = -1, bd = Infinity
+          islands.forEach((s, i) => {
+            const d2 = Math.hypot(s.group.position.x - pState.pos.x, s.group.position.z - pState.pos.z)
+            if (d2 < radiusOf(i) + 1.5 && d2 < bd) { bd = d2; best = i }
+          })
+          if (best !== nearIdx) reportNear(best)
+        } else {
+          controls.update()
+        }
         renderer.render(scene, camera)
 
         // labels follow their islands
@@ -686,6 +905,8 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           const mat = m.material as T.Material | T.Material[] | undefined
           ;(Array.isArray(mat) ? mat : mat ? [mat] : []).forEach((x) => x.dispose())
         })
+        walkGroup.traverse((o) => (o as T.Mesh).geometry?.dispose?.())
+        walkMat.dispose(); flagTex.dispose()
         sailTex.dispose(); stripeTex.dispose(); envTex.dispose(); pmrem.dispose(); glowTex.dispose()
         renderer.dispose()
         renderer.domElement.remove()
@@ -698,6 +919,51 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
     return () => { disposed = true; cleanup() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deptKey])
+
+  // Walk mode keys: arrows / WASD to move, Enter to open the island, Esc to stop.
+  useEffect(() => {
+    if (!walking) return
+    const map: Record<string, string> = { ArrowUp: 'f', w: 'f', W: 'f', ArrowDown: 'b', s: 'b', S: 'b', ArrowLeft: 'l', a: 'l', A: 'l', ArrowRight: 'r', d: 'r', D: 'r' }
+    const keys = keysRef.current
+    const kd = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
+      if (map[e.key]) { keys.add(map[e.key]); e.preventDefault() }
+      else if (e.key === 'Enter' || e.key === 'e' || e.key === 'E') {
+        const i = nearRef.current
+        if (i !== null && depts[i]) { e.preventDefault(); router.push(depts[i].href) }
+      } else if (e.key === 'Escape') toggleWalk(false)
+    }
+    const ku = (e: KeyboardEvent) => { if (map[e.key]) keys.delete(map[e.key]) }
+    const blur = () => keys.clear()
+    window.addEventListener('keydown', kd)
+    window.addEventListener('keyup', ku)
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('keydown', kd)
+      window.removeEventListener('keyup', ku)
+      window.removeEventListener('blur', blur)
+      keys.clear()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [walking])
+
+  const pad = (k: string, sym: string, label: string) => (
+    <button
+      key={k}
+      type="button"
+      className={`pad-${k}`}
+      aria-label={label}
+      onPointerDown={(e) => { e.preventDefault(); keysRef.current.add(k) }}
+      onPointerUp={() => keysRef.current.delete(k)}
+      onPointerLeave={() => keysRef.current.delete(k)}
+      onPointerCancel={() => keysRef.current.delete(k)}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      {sym}
+    </button>
+  )
+  const nearDept = near !== null ? depts[near] : undefined
 
   return (
     <section className={`world${failed ? ' world-failed' : ''}`} aria-label={`${title} — 3D map of your departments`}>
@@ -720,7 +986,27 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           </Link>
         ))}
       </div>
-      <p className="world-hint">🖱️ Drag to look around · click an island to open it</p>
+      {!failed && (
+        <button type="button" className={`world-walk${walking ? ' on' : ''}`} onClick={(e) => { e.currentTarget.blur(); toggleWalk(!walking) }}>
+          {walking ? '✕ Stop walking' : '🚶 Walk around'}
+        </button>
+      )}
+      {walking && nearDept && (
+        <Link href={nearDept.href} className="world-enter" style={{ ['--c' as string]: nearDept.color }}>
+          Enter {nearDept.emoji} {nearDept.name} <kbd>↵</kbd>
+        </Link>
+      )}
+      {walking && (
+        <div className="world-pad" aria-label="Walk controls">
+          {pad('f', '▲', 'Walk forward')}
+          {pad('l', '◀', 'Turn left')}
+          {pad('r', '▶', 'Turn right')}
+          {pad('b', '▼', 'Walk back')}
+        </div>
+      )}
+      <p className="world-hint">
+        {walking ? '⌨️ Arrows / WASD to walk · Enter opens the island · Esc to stop' : '🖱️ Drag to look around · click an island to open it'}
+      </p>
     </section>
   )
 }
