@@ -562,3 +562,25 @@ input, button, select, textarea { color-scheme: dark; }
   .eng-cols { grid-template-columns: 1fr; }
   .eng-search { min-width: 0; width: 100%; }
 }
+
+/* ── 3D world: Ikuzo full screen + zoom ── */
+.world.world-full { position: fixed !important; inset: 0; z-index: 5000; width: 100vw; height: 100vh; height: 100dvh; margin: 0 !important; border-radius: 0 !important; max-width: none; }
+.world:fullscreen { width: 100vw; height: 100vh; border-radius: 0; margin: 0; }
+.world-ikuzo { background: linear-gradient(135deg, #E5484D, #F5B83D) !important; color: #1B1E26 !important; font-weight: 800 !important; }
+.world-ikuzo.on { background: rgba(14,17,23,.72) !important; color: #fff !important; }
+.world-zoom { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); z-index: 1200; display: flex; flex-direction: column; gap: 6px; }
+.world-zoom button { width: 40px; height: 40px; border: 0; border-radius: 10px; background: rgba(14,17,23,.62); color: #fff; font: 700 20px/1 system-ui, sans-serif;
+  cursor: pointer; backdrop-filter: blur(6px); box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+.world-zoom button:hover { background: rgba(14,17,23,.85); }
+@media (max-width: 768px) {
+  .world-zoom { right: 10px; top: 56px; transform: none; }
+  .world-zoom button { width: 36px; height: 36px; font-size: 18px; }
+  .world-modes .world-walk { padding: 8px 9px; }
+}
+@media (max-width: 768px) {
+  .world-modes { top: 48px; }
+  .world-zoom { top: 92px; }
+  .world.world-full .world-modes { top: 12px; }
+  .world.world-full .world-zoom { top: 56px; }
+  .world.world-full .world-text { display: none; }
+}

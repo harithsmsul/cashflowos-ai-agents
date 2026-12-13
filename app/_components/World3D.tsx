@@ -34,6 +34,19 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
   const nearRef = useRef<number | null>(null)
   const keysRef = useRef<Set<string>>(new Set())
   const bubbleRef = useRef<HTMLDivElement>(null)
+  const sectionRef = useRef<HTMLElement>(null)
+  // "Ikuzo!" full screen + zoom in/out
+  const [full, setFull] = useState(false)
+  const fullRef = useRef(false)
+  const chaseRef = useRef(1) // zoom for the walk/sail chase camera
+  const zoomFn = useRef<(f: number) => void>(() => {})
+  const goFull = (on: boolean) => {
+    fullRef.current = on
+    setFull(on)
+    const el = sectionRef.current
+    if (on) el?.requestFullscreen?.().catch(() => { /* CSS full screen still works */ })
+    else if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {})
+  }
   const walking = mode === 'walk'
   const sailing = mode === 'sail'
   const setMode = (m: 'look' | 'walk' | 'sail') => {
@@ -250,6 +263,171 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         scene.add(g)
         birds.push({ g, wl, wr, r: 30 + Math.random() * 55, y: 8 + Math.random() * 26, sp: 0.12 + Math.random() * 0.1, ph: Math.random() * 7, dir: k % 3 === 0 ? -1 : 1 })
       }
+
+      // ── Flying fish: schools leaping out of the waves ──────────────
+      const fishCols = ['#F08A24', '#38BDF8', '#FACC15', '#A78BFA', '#F472B6', '#5EEAD4', '#FB7185', '#60A5FA']
+      const fishBody = new THREE.SphereGeometry(0.5, 10, 8)
+      const fishTail = new THREE.ConeGeometry(0.42, 0.7, 4)
+      fishTail.rotateX(-Math.PI / 2)
+      const finGeo = new THREE.BufferGeometry()
+      finGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0.25, 0, 0, -0.3, 1.3, 0, -0.55], 3))
+      finGeo.computeVertexNormals()
+      const finMat = new THREE.MeshStandardMaterial({ color: '#E0F2FE', side: THREE.DoubleSide, transparent: true, opacity: 0.85, roughness: 0.4 })
+      const eyeMatF = new THREE.MeshBasicMaterial({ color: '#111318' })
+      type Fish = { g: T.Group; fl: T.Object3D; fr: T.Object3D; sp: T.Sprite; a: T.Vector3; b: T.Vector3; t0: number; dur: number; h: number }
+      const fishes: Fish[] = []
+      const launch = (f: Fish, now: number, near?: T.Vector3) => {
+        const ang = Math.random() * Math.PI * 2
+        const r = 18 + Math.random() * 130
+        if (near && Math.random() < 0.7) f.a.set(near.x + (Math.random() - 0.5) * 14, 0, near.z + (Math.random() - 0.5) * 14) // schools leap together
+        else f.a.set(Math.cos(ang) * r, 0, Math.sin(ang) * r)
+        const d = Math.random() * Math.PI * 2, len = 9 + Math.random() * 12
+        f.b.set(f.a.x + Math.cos(d) * len, 0, f.a.z + Math.sin(d) * len)
+        f.t0 = now + Math.random() * 2.5
+        f.dur = 1.1 + Math.random() * 0.9
+        f.h = 3 + Math.random() * 7
+      }
+      for (let k = 0; k < (small ? 16 : 40); k++) {
+        const g = new THREE.Group()
+        g.rotation.order = 'YXZ'
+        const mat = new THREE.MeshStandardMaterial({ color: fishCols[k % fishCols.length], roughness: 0.35, metalness: 0.25 })
+        const body = new THREE.Mesh(fishBody, mat)
+        body.scale.set(0.5, 0.55, 1.3)
+        g.add(body)
+        const tail = new THREE.Mesh(fishTail, mat)
+        tail.position.z = -0.85
+        tail.scale.set(1, 0.25, 1)
+        g.add(tail)
+        for (const sx of [1, -1]) {
+          const eye = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 5), eyeMatF)
+          eye.position.set(0.2 * sx, 0.1, 0.45)
+          g.add(eye)
+        }
+        const mkFin = (sx: number) => {
+          const fin = new THREE.Group()
+          const m = new THREE.Mesh(finGeo, finMat)
+          m.scale.x = sx
+          fin.add(m)
+          fin.position.set(0.15 * sx, 0.05, 0.2)
+          g.add(fin)
+          return fin
+        }
+        const fl = mkFin(1), fr = mkFin(-1)
+        g.scale.setScalar(small ? 2.2 : 1.9)
+        g.visible = false
+        scene.add(g)
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.cloud, transparent: true, depthWrite: false, opacity: 0 }))
+        sp.scale.setScalar(4)
+        scene.add(sp)
+        const fsh: Fish = { g, fl, fr, sp, a: new THREE.Vector3(), b: new THREE.Vector3(), t0: 0, dur: 1, h: 5 }
+        launch(fsh, Math.random() * 3, fishes.length ? fishes[fishes.length - 1].a : undefined)
+        fishes.push(fsh)
+      }
+
+      // ── The giant sea elephant (original design) ───────────────────
+      // An ancient, gentle giant wading through the sea with a little grove
+      // growing on its back. It is tall enough for its back to reach the
+      // islands, and it strolls along the far side of the sea so it never
+      // blocks your view.
+      const elephant = (() => {
+        const root = new THREE.Group()
+        const skin = std('#7E8796', { roughness: 0.92 })
+        const skinDark = std('#646D7B', { roughness: 0.95 })
+        const ivory = std('#EFE6D2', { roughness: 0.5 })
+        const body = mesh(new THREE.SphereGeometry(1, 28, 18), skin, 0, 6.2, 0)
+        body.scale.set(5.2, 3.4, 3.6)
+        root.add(body)
+        // barnacles & moss patches from years at sea
+        for (let k = 0; k < 14; k++) {
+          const a = (k / 14) * Math.PI * 2
+          const b = mesh(new THREE.SphereGeometry(0.28 + (k % 3) * 0.1, 6, 5), k % 2 ? std('#C9C2B0') : std('#4E7A45'), Math.cos(a) * 4.4, 5.2 + (k % 4) * 0.7, Math.sin(a) * 3.0)
+          root.add(b)
+        }
+        const legs: T.Group[] = []
+        for (const [lx, lz] of [[3, 1.8], [3, -1.8], [-3, 1.8], [-3, -1.8]]) {
+          const pivot = new THREE.Group()
+          pivot.position.set(lx, 5, lz)
+          const leg = mesh(new THREE.CylinderGeometry(1.0, 1.15, 5, 14), skin, 0, -2.5, 0)
+          pivot.add(leg)
+          pivot.add(mesh(new THREE.CylinderGeometry(1.25, 1.3, 0.6, 14), skinDark, 0, -4.8, 0))
+          root.add(pivot)
+          legs.push(pivot)
+        }
+        const headG = new THREE.Group()
+        headG.position.set(5.4, 7.6, 0)
+        root.add(headG)
+        const head = mesh(new THREE.SphereGeometry(2.3, 22, 16), skin, 0.3, 0, 0)
+        head.scale.set(1, 1.05, 1)
+        headG.add(head)
+        // forehead bumps
+        headG.add(mesh(new THREE.SphereGeometry(1.2, 14, 10), skin, 0.9, 1.4, 0.7), mesh(new THREE.SphereGeometry(1.2, 14, 10), skin, 0.9, 1.4, -0.7))
+        for (const sz of [1, -1]) {
+          headG.add(mesh(new THREE.SphereGeometry(0.22, 10, 8), std('#1B1E26'), 1.9, 0.6, 1.25 * sz))
+          headG.add(mesh(new THREE.SphereGeometry(0.07, 6, 5), std('#FFFFFF'), 2.07, 0.68, 1.28 * sz))
+          const tusk = mesh(new THREE.ConeGeometry(0.3, 3.2, 12), ivory, 2.6, -1.1, 0.9 * sz)
+          tusk.rotation.z = -Math.PI / 2 + 0.45
+          tusk.rotation.x = 0.15 * sz
+          headG.add(tusk)
+        }
+        // big ears that flap
+        const ears: T.Group[] = []
+        for (const sz of [1, -1]) {
+          const pivot = new THREE.Group()
+          pivot.position.set(-0.4, 0.4, 1.9 * sz)
+          const ear = new THREE.Mesh(new THREE.CircleGeometry(2.7, 28), new THREE.MeshStandardMaterial({ color: '#8C93A3', side: THREE.DoubleSide, roughness: 0.9, flatShading: true }))
+          ear.scale.set(0.85, 1.15, 1)
+          ear.position.set(-1.6, -0.3, 0.05 * sz)
+          pivot.add(ear)
+          const inner = new THREE.Mesh(new THREE.CircleGeometry(2.0, 24), new THREE.MeshStandardMaterial({ color: '#C79A9A', side: THREE.DoubleSide, roughness: 0.9 }))
+          inner.scale.set(0.8, 1.1, 1)
+          inner.position.set(-1.5, -0.3, 0.12 * sz)
+          pivot.add(inner)
+          headG.add(pivot)
+          ears.push(pivot)
+        }
+        // trunk: a chain of segments that sways and curls
+        const trunk: T.Group[] = []
+        let parent: T.Object3D = headG
+        const segs = 9
+        for (let k = 0; k < segs; k++) {
+          const sg = new THREE.Group()
+          const len = 0.95
+          if (k === 0) sg.position.set(2.3, -0.6, 0)
+          else sg.position.y = -len
+          const rad = 0.78 - k * 0.055
+          sg.add(mesh(new THREE.CylinderGeometry(rad, rad - 0.05, len + 0.08, 12), k % 2 ? skin : skinDark, 0, -len / 2, 0))
+          parent.add(sg)
+          trunk.push(sg)
+          parent = sg
+        }
+        // tail with a tuft
+        const tail = mesh(new THREE.CylinderGeometry(0.12, 0.2, 3, 6), skin, -5.4, 5.6, 0)
+        tail.rotation.z = -0.5
+        root.add(tail)
+        root.add(mesh(new THREE.SphereGeometry(0.4, 8, 6), std('#3A3F48'), -6.1, 4.3, 0))
+        // the grove on its back: mossy cap, trees and a little hut
+        const cap = mesh(new THREE.SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), std('#4DAA5A'), -0.4, 9.0, 0)
+        cap.scale.set(3.9, 0.9, 2.7)
+        root.add(cap)
+        ;[[-2.2, 0.8], [0.6, -1.2], [1.8, 0.9], [-0.8, -0.2], [-2.6, -1.1]].forEach(([x, z], k) => {
+          const tr = lushTree(THREE, 0.32 + (k % 2) * 0.08, 300 + k, false)
+          tr.position.set(x, 9.4, z)
+          root.add(tr)
+        })
+        const hut = new THREE.Group()
+        hut.add(mesh(new THREE.BoxGeometry(1.0, 0.8, 0.9), std('#C9A36B'), 0, 0.4, 0))
+        const roof = mesh(new THREE.ConeGeometry(0.85, 0.7, 4), std('#B3412F'), 0, 1.15, 0)
+        roof.rotation.y = Math.PI / 4
+        hut.add(roof)
+        hut.position.set(0.9, 9.6, 0.1)
+        root.add(hut)
+        const S = small ? 6.2 : 7
+        root.scale.setScalar(S)
+        root.traverse((o) => { (o as T.Mesh).castShadow = false })
+        scene.add(root)
+        return { root, legs, ears, trunk, headG, S }
+      })()
+      const elState = { ang: Math.PI, face: 0, phase: 0, reactAt: -99, r: 112 }
 
       // Floating light motes drifting between the islands
       const SPK = small ? 120 : 260
@@ -754,6 +932,14 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       controls.maxPolarAngle = 1.42
       controls.autoRotate = !still
       controls.autoRotateSpeed = 0.35
+      controls.minDistance = 22
+      controls.maxDistance = 280
+      zoomFn.current = (f: number) => {
+        if (modeRef.current === 'look') {
+          const d = Math.max(controls.minDistance, Math.min(controls.maxDistance, camera.position.distanceTo(controls.target) * f))
+          camera.position.sub(controls.target).setLength(d).add(controls.target)
+        } else chaseRef.current = Math.max(0.35, Math.min(2.6, chaseRef.current * f))
+      }
       if (coarse) {
         controls.enableRotate = false // phones: page scrolls normally, world turns on its own
         renderer.domElement.style.touchAction = 'pan-y'
@@ -810,6 +996,9 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         return out
       }
       const crewList = crewRoots()
+      elephant.root.userData.crewIdx = -3
+      crewList.push(elephant.root)
+      const pick3 = <X,>(a: X[]) => a[Math.floor(Math.random() * a.length)]
       const crewHit = () => {
         const hit = ray.intersectObjects(crewList, true)[0]
         if (!hit) return null
@@ -823,6 +1012,11 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
         ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
         ray.setFromCamera(ptr, camera)
         const who = crewHit()
+        if (who === -3) {
+          elState.reactAt = t
+          say(pick3(['PAWOOOO! 🐘', 'I carry a forest on my back!', 'Hello, little captain!', 'Slow and steady crosses every sea.']), elephant.headG)
+          return
+        }
         if (who === -2) {
           skipperReactAt = t
           say(modeRef.current === 'sail' ? 'Full sail ahead! ⛵' : 'Press ⛵ Sail to take the wheel, captain!', skipper.root)
@@ -903,6 +1097,16 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           fp.needsUpdate = true
         }
         const mode = modeRef.current
+        {
+          const fs = fullRef.current
+          if (controls.enableZoom !== fs) {
+            controls.enableZoom = fs
+            if (coarse) {
+              controls.enableRotate = fs
+              renderer.domElement.style.touchAction = fs ? 'none' : 'pan-y'
+            }
+          }
+        }
         skipper.anim = t - skipperReactAt < 2 ? 'cheer' : mode === 'sail' ? 'wave' : 'cross'
         animateCrew(skipper, t, 4, false)
         clouds.children.forEach((c, k) => { c.position.x += Math.sin(k) * dt * 0.6 })
@@ -917,6 +1121,57 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           b.wl.rotation.z = flap
           b.wr.rotation.z = -flap
         })
+
+        // flying fish leap out of the waves in little schools
+        fishes.forEach((f, k) => {
+          const u = (t - f.t0) / f.dur
+          if (u > 1.25) { launch(f, t, fishes[(k + 1) % fishes.length].a); return }
+          const sm = f.sp.material as T.SpriteMaterial
+          if (u < 0) { f.g.visible = false; sm.opacity = 0; return }
+          const uu = Math.min(1, u)
+          const x = f.a.x + (f.b.x - f.a.x) * uu, z = f.a.z + (f.b.z - f.a.z) * uu
+          const lift = (f.h + 1.6) * 4 * uu * (1 - uu) - 1.6
+          f.g.visible = u <= 1
+          f.g.position.set(x, OY + wave(x, z, t) + lift, z)
+          const dist = f.a.distanceTo(f.b)
+          f.g.rotation.y = Math.atan2(f.b.x - f.a.x, f.b.z - f.a.z)
+          f.g.rotation.x = -Math.atan2((f.h + 1.6) * 4 * (1 - 2 * uu), dist)
+          const fl = Math.sin(t * 30 + k) * 0.35
+          f.fl.rotation.z = fl; f.fr.rotation.z = -fl
+          // splash where it leaves and where it lands
+          if (u < 0.22) { f.sp.position.set(f.a.x, OY + wave(f.a.x, f.a.z, t) + 1, f.a.z); sm.opacity = 0.9 * (1 - u / 0.22); f.sp.scale.setScalar(3 + u * 10) }
+          else if (u > 0.85) { const v2u = (u - 0.85) / 0.4; f.sp.position.set(f.b.x, OY + wave(f.b.x, f.b.z, t) + 1, f.b.z); sm.opacity = 0.9 * (1 - v2u); f.sp.scale.setScalar(3 + v2u * 6) }
+          else sm.opacity = 0
+        })
+
+        // the giant sea elephant strolls along the far side of the sea
+        {
+          const camAz = Math.atan2(camera.position.x, camera.position.z)
+          const want = camAz + Math.PI + Math.sin(t * 0.04) * 0.45
+          let diff = Math.atan2(Math.sin(want - elState.ang), Math.cos(want - elState.ang))
+          const maxStep = (4.2 / elState.r) * dt
+          const step = Math.max(-maxStep, Math.min(maxStep, diff))
+          const moving = Math.abs(diff) > 0.03 && !still
+          if (moving) elState.ang += step
+          const a = elState.ang
+          const ex = Math.sin(a) * elState.r, ez = Math.cos(a) * elState.r
+          const faceWant = moving ? (step > 0 ? a : a + Math.PI) : a + Math.PI / 2
+          diff = Math.atan2(Math.sin(faceWant - elState.face), Math.cos(faceWant - elState.face))
+          elState.face += diff * Math.min(1, dt * 0.8)
+          if (moving) elState.phase += dt * 1.6
+          const E = elephant, S = E.S
+          E.root.position.set(ex, OY - 0.9 * S + Math.abs(Math.sin(elState.phase)) * 0.12 * S, ez)
+          E.root.rotation.y = elState.face
+          E.legs.forEach((lg, k) => { lg.rotation.z = moving ? Math.sin(elState.phase + (k === 0 || k === 3 ? 0 : Math.PI)) * 0.28 : lg.rotation.z * 0.95 })
+          const flap = Math.sin(t * 1.3) * 0.25 + 0.25
+          E.ears[0].rotation.y = -flap; E.ears[1].rotation.y = flap
+          E.headG.rotation.z = Math.sin(t * 0.5) * 0.05
+          const happy = t - elState.reactAt < 3
+          E.trunk.forEach((sg, k) => {
+            const curl = happy ? 0.33 + Math.sin(t * 4) * 0.05 : 0.05 + k * 0.025
+            sg.rotation.z = (k === 0 ? (happy ? 1.2 : 0.35) : curl) + Math.sin(t * 0.9 + k * 0.45) * 0.07
+          })
+        }
 
         // swaying rope bridges (the walk surface sways with them)
         bridgeParts.forEach((p) => {
@@ -1107,8 +1362,8 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           player.root.rotation.y = pState.yaw
           player.root.rotation.x = !pState.grounded && flyOn && fwd > 0 ? 0.7 : 0
           animateCrew(player, t, 0, false)
-          const want = v2.set(-Math.sin(pState.yaw), 0, -Math.cos(pState.yaw)).multiplyScalar(small ? 15 : 13).add(pState.pos)
-          want.y += small ? 8 : 6.5
+          const want = v2.set(-Math.sin(pState.yaw), 0, -Math.cos(pState.yaw)).multiplyScalar((small ? 15 : 13) * chaseRef.current).add(pState.pos)
+          want.y += (small ? 8 : 6.5) * chaseRef.current
           const k = 1 - Math.exp(-dt * 4)
           camera.position.lerp(want, k)
           lookAtP.lerp(v.copy(pState.pos).setY(pState.pos.y + 2.5), k)
@@ -1120,8 +1375,8 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           })
           if (best !== nearIdx) reportNear(best)
         } else if (mode === 'sail') {
-          const want = v2.set(-Math.sin(sState.hd), 0, -Math.cos(sState.hd)).multiplyScalar(small ? 34 : 30).add(ship.position)
-          want.y += small ? 16 : 13
+          const want = v2.set(-Math.sin(sState.hd), 0, -Math.cos(sState.hd)).multiplyScalar((small ? 34 : 30) * chaseRef.current).add(ship.position)
+          want.y += (small ? 16 : 13) * chaseRef.current
           const k = 1 - Math.exp(-dt * 3)
           camera.position.lerp(want, k)
           lookAtP.lerp(v.copy(ship.position).setY(ship.position.y + 6), k)
@@ -1137,7 +1392,7 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
           if (el) {
             if (bubbleObj && t < bubbleUntil) {
               v.setFromMatrixPosition(bubbleObj.matrixWorld)
-              v.y += bubbleObj === player.root ? 4.6 : bubbleObj === skipper.root ? 4 : 5
+              v.y += bubbleObj === player.root ? 4.6 : bubbleObj === skipper.root ? 4 : bubbleObj === elephant.headG ? 3.5 * elephant.S : 5
               v.project(camera)
               const on = v.z < 1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05
               el.style.transform = `translate3d(${(((v.x + 1) / 2) * w).toFixed(1)}px, ${(((1 - v.y) / 2) * h).toFixed(1)}px, 0) translate(-50%, -100%)`
@@ -1194,6 +1449,14 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deptKey])
 
+  useEffect(() => {
+    const onFs = () => { if (!document.fullscreenElement && fullRef.current) { fullRef.current = false; setFull(false) } }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && fullRef.current && !document.fullscreenElement) { fullRef.current = false; setFull(false) } }
+    document.addEventListener('fullscreenchange', onFs)
+    window.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('fullscreenchange', onFs); window.removeEventListener('keydown', onKey) }
+  }, [])
+
   // Keys: arrows / WASD to move (or steer the ship), Space to jump / fly up,
   // Shift or C to fly down, F to switch flying on/off, Enter opens the island,
   // Esc goes back to looking around.
@@ -1243,7 +1506,7 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
   const nearDept = near !== null ? depts[near] : undefined
 
   return (
-    <section className={`world${failed ? ' world-failed' : ''}`} aria-label={`${title} — 3D map of your departments`}>
+    <section ref={sectionRef} className={`world${failed ? ' world-failed' : ''}${full ? ' world-full' : ''}`} aria-label={`${title} — 3D map of your departments`}>
       <div ref={mountRef} className="world-mount" />
       <div className="world-text">
         <h1 className="ph">{title}</h1>
@@ -1266,12 +1529,21 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
       <div ref={bubbleRef} className="world-bubble" aria-live="polite" />
       {!failed && (
         <div className="world-modes">
+          <button type="button" className={`world-walk world-ikuzo${full ? ' on' : ''}`} title={full ? 'Exit full screen' : 'Full screen'} onClick={(e) => { e.currentTarget.blur(); goFull(!full) }}>
+            {full ? '✕ Exit' : '🏴‍☠️ Ikuzo!'}
+          </button>
           <button type="button" className={`world-walk${walking ? ' on' : ''}`} onClick={(e) => { e.currentTarget.blur(); toggleWalk(!walking) }}>
             {walking ? '✕ Stop walking' : '🚶 Walk'}
           </button>
           <button type="button" className={`world-walk${sailing ? ' on' : ''}`} onClick={(e) => { e.currentTarget.blur(); setMode(sailing ? 'look' : 'sail') }}>
             {sailing ? '✕ Stop sailing' : '⛵ Sail'}
           </button>
+        </div>
+      )}
+      {!failed && (
+        <div className="world-zoom" aria-label="Zoom">
+          <button type="button" aria-label="Zoom in" onClick={(e) => { e.currentTarget.blur(); zoomFn.current(0.8) }}>＋</button>
+          <button type="button" aria-label="Zoom out" onClick={(e) => { e.currentTarget.blur(); zoomFn.current(1.25) }}>－</button>
         </div>
       )}
       {walking && nearDept && (
@@ -1303,7 +1575,9 @@ export default function World3D({ depts, title, caption }: { depts: Dept[]; titl
             : '⌨️ Arrows / WASD to walk · Space to jump · F to fly · Enter opens the island'
           : sailing
             ? '⌨️ ↑ faster · ↓ slower · ← → steer the ship · Esc to stop'
-            : '🖱️ Drag to look around · click an island to open it · click a crew member to say hi'}
+            : full
+              ? '🖱️ Drag to look · scroll or pinch to zoom · click an island or crew member'
+              : '🖱️ Drag to look around · click an island to open it · click a crew member to say hi'}
       </p>
     </section>
   )
